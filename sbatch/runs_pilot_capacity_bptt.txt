@@ -1,0 +1,24 @@
+train_a2c --condition C1 --cell vanilla --level new --seed 2 --total_steps 4e+08 --resume --n_hidden 230
+train_a2c --condition C1 --cell vanilla --level new --seed 3 --total_steps 4e+08 --resume --n_hidden 230
+train_a2c --condition C1 --cell vanilla --level new --seed 2 --total_steps 4e+08 --resume --n_hidden 268
+train_a2c --condition C1 --cell vanilla --level new --seed 3 --total_steps 4e+08 --resume --n_hidden 268
+train_a2c --condition C1 --cell leaky --level new --seed 2 --total_steps 4e+08 --resume --n_hidden 230
+train_a2c --condition C1 --cell leaky --level new --seed 3 --total_steps 4e+08 --resume --n_hidden 230
+train_a2c --condition C1 --cell leaky --level new --seed 2 --total_steps 4e+08 --resume --n_hidden 268
+train_a2c --condition C1 --cell leaky --level new --seed 3 --total_steps 4e+08 --resume --n_hidden 268
+train_a2c --condition C1 --cell vanilla --level new --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell vanilla --level new --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell leaky --level new --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell leaky --level new --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell gru --level new --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell gru --level new --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell lstm --level new --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell lstm --level new --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell vanilla --level new --seed 2 --total_steps 4e+08 --resume --n_hidden 230 --bptt 64
+train_a2c --condition C1 --cell vanilla --level new --seed 3 --total_steps 4e+08 --resume --n_hidden 230 --bptt 64
+train_a2c --condition C1 --cell vanilla --level new --seed 2 --total_steps 4e+08 --resume --n_hidden 268 --bptt 64
+train_a2c --condition C1 --cell vanilla --level new --seed 3 --total_steps 4e+08 --resume --n_hidden 268 --bptt 64
+train_a2c --condition C1 --cell leaky --level new --seed 2 --total_steps 4e+08 --resume --n_hidden 230 --bptt 64
+train_a2c --condition C1 --cell leaky --level new --seed 3 --total_steps 4e+08 --resume --n_hidden 230 --bptt 64
+train_a2c --condition C1 --cell leaky --level new --seed 2 --total_steps 4e+08 --resume --n_hidden 268 --bptt 64
+train_a2c --condition C1 --cell leaky --level new --seed 3 --total_steps 4e+08 --resume --n_hidden 268 --bptt 64

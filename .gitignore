@@ -1,0 +1,21 @@
+*.pyc
+__pycache__/
+.ipynb_checkpoints/
+*-checkpoint.ipynb
+
+# outputs: checkpoints, rollouts, results, figures, logs
+trained_models/
+data/
+figures/
+sbatch/slurm_outputs/
+
+# her repo copy: keep code and notebooks, not her figure dumps or html exports
+goal_planning_eckert/figures/
+goal_planning_eckert/**/*.html
+goal_planning_eckert/**/*Zone.Identifier
+
+# pytest installed outside the conda env: pip install --target .test_deps pytest
+.test_deps/
+
+# papers (publisher PDFs) stay out of the repo
+/*.pdf

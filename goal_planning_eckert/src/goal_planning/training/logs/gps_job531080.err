@@ -1,0 +1,9 @@
+ERROR conda.cli.main_run:execute(41): `conda run python training_model.py` failed. (See above for error)
+2026-02-20 13:01:00.022138: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+2026-02-20 13:01:00.058078: I tensorflow/core/platform/cpu_feature_guard.cc:210] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+To enable the following instructions: SSE4.1 SSE4.2 AVX AVX2 AVX512F AVX512_VNNI FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
+Traceback (most recent call last):
+  File "/myriadfs/home/ucjvaec/Scratch/goal_planning/src/goal_planning/training/training_model.py", line 80, in <module>
+    filename = list(data_dir.glob('*.h5'))[0]
+IndexError: list index out of range
+

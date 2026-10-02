@@ -1,0 +1,7 @@
+- Run a vanilla RNN parameter-natchec (not unit-matched) to the gated units
+- change the training test split so that its not guaranteed that if, say, 1234
+is in the training, that 2341 3412 and 4123 are there too. likt it should be allowed
+but not guaranteed. they should be separate sequences. the current restriction on train:test sequences
+is still good though. if 1234 is in training, 2341 shouldnt be in test. 
+- trying a run with a 64-step rollout (bppt can catch more full abcd loops, 32 ofte truncates)
+

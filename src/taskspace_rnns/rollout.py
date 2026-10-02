@@ -1,0 +1,96 @@
+# -*- coding: utf-8 -*-
+"""
+Created on Tue Sep 29 2026
+
+@author: aharris
+
+Record a trained agent on held-out loops for the analyses.
+
+For each of n_loops held-out loops (per period) the agent runs n_episodes episodes of the
+training length, each from a random start and rotation. Two policies:
+    slip   sample from the policy, 1/6 of moves random (paths vary, as a mouse's do; primary)
+    clean  sample from the policy only (check that conclusions don't hinge on the slip)
+
+Saved per run to data/rollouts/<run id>_<policy>.npz, all (n_steps, n_episodes) unless noted:
+    h (n_steps, n_episodes, n_hidden), place, reward, goal_idx, at_node, action,
+    goals (n_episodes, max_period) places, periods (n_episodes,), loop_id (n_episodes,), start
+"""
+# %%
+import argparse
+import numpy as np
+import torch
+from pathlib import Path
+
+from taskspace_rnns.maze_env import build_maze, MazeEnv
+from taskspace_rnns.tasks import CONDITIONS, make_task_set
+from taskspace_rnns.agents import build_agent, input_size
+from taskspace_rnns.evaluate import run_episodes
+from taskspace_rnns.utils import return_paths
+
+POLICIES = {'slip': 1 / 6, 'clean': 0.0}
+
+
+def load_agent(run_dir, checkpoint=None):
+    """Rebuild an agent from trained_models/<run id>/model.pt, or from a checkpoint file.
+    Returns agent, args dict, maze."""
+    saved = torch.load(checkpoint or Path(run_dir) / 'model.pt', weights_only=False)
+    args = saved['args']
+    cond = CONDITIONS[args['condition']]
+    maze = build_maze(cond['maze'])
+    goal_input_size = max(cond['periods']) if cond['goal_input'] else 0
+    agent = build_agent(args['cell'], input_size(maze, goal_input_size), 'rl', args.get('n_hidden', 128))
+    agent.load_state_dict(saved['state_dict'])
+    return agent, args, maze
+
+
+def make_held_out_episodes(task_set, maze, n_loops, n_episodes, rng):
+    """Goals for n_episodes episodes on each of the first n_loops held-out loops of each period"""
+    goals, periods, loop_id = [], [], []
+    max_period = max(task_set)
+    for period, s in task_set.items():
+        for i, loop in enumerate(s['test'][:n_loops]):
+            for _ in range(n_episodes):
+                row = np.full(max_period, -1)
+                row[:period] = [maze['node_place'][n] for n in np.roll(loop, -rng.integers(period))]
+                goals.append(row)
+                periods.append(period)
+                loop_id.append(f'P{period}_{i}')
+    return np.array(goals), np.array(periods), np.array(loop_id)
+
+
+def record_agent(run_dir, policy='slip', n_loops=6, n_episodes=20, seed=0):
+    agent, args, maze = load_agent(run_dir)
+    cond = CONDITIONS[args['condition']]
+    goal_input_size = max(cond['periods']) if cond['goal_input'] else 0
+    rng = np.random.default_rng(seed)
+
+    task_set = make_task_set(maze, cond['periods'], 'new')      # the held-out set is the same at every level
+    goals, periods, loop_id = make_held_out_episodes(task_set, maze, n_loops, n_episodes, rng)
+    env = MazeEnv(maze, len(goals), seed=seed)
+    record = run_episodes(agent, env, goals, periods, args['episode_len'], goal_input_size,
+                          slip=POLICIES[policy], record_hidden=True)
+    record['loop_id'] = loop_id
+    return record
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description='Record a trained agent on held-out loops')
+    parser.add_argument('run_dir', help='trained_models/<run id>')
+    parser.add_argument('--policy', default='slip', choices=list(POLICIES))
+    parser.add_argument('--n_loops', type=int, default=6, help='held-out loops per period')
+    parser.add_argument('--n_episodes', type=int, default=20, help='episodes per loop')
+    return parser.parse_args()
+
+
+# %%
+if __name__ == '__main__':
+
+    args = parse_args()
+    out = return_paths()['rollouts'] / f'{Path(args.run_dir).name}_{args.policy}.npz'
+    if out.exists():
+        raise FileExistsError(f'{out} exists; rollouts are never overwritten')
+
+    record = record_agent(args.run_dir, args.policy, args.n_loops, args.n_episodes)
+    record['h'] = record['h'].astype(np.float16)     # halves disk; ample precision for regressions
+    np.savez_compressed(out, **record)
+    print(f"Saved {out}: {record['h'].shape[1]} episodes x {record['h'].shape[0]} steps")

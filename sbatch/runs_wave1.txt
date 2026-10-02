@@ -1,0 +1,8 @@
+train_a2c --condition C1 --cell vanilla --level new --seed 0 --total_steps 3e+08
+train_a2c --condition C1 --cell vanilla --level new --seed 1 --total_steps 3e+08
+train_a2c --condition C1 --cell leaky --level new --seed 0 --total_steps 3e+08
+train_a2c --condition C1 --cell leaky --level new --seed 1 --total_steps 3e+08
+train_a2c --condition C1 --cell gru --level new --seed 0 --total_steps 3e+08
+train_a2c --condition C1 --cell gru --level new --seed 1 --total_steps 3e+08
+train_a2c --condition C1 --cell lstm --level new --seed 0 --total_steps 3e+08
+train_a2c --condition C1 --cell lstm --level new --seed 1 --total_steps 3e+08

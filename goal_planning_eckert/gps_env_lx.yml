@@ -1,0 +1,21 @@
+name: gps_env
+channels:
+  - defaults
+dependencies:
+  - matplotlib
+  - jupyter
+  - ipywidgets
+  - h5py
+  - pyyaml
+  - numpy
+  - tensorflow
+  - ipykernel
+  - keras
+  - python=3.9
+  - pillow
+  - tqdm
+  - scikit-learn
+  - scipy
+  - jupyterlab
+  - requests
+prefix: /home/aeckert/miniconda3/envs/gps_env
