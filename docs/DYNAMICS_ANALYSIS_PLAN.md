@@ -56,6 +56,7 @@ loop.
 | time vs task space | the same, with lags in steps | task-space lag beats step lag, if the buffer runs on task progress | `analysis/lag_code.py` |
 | egocentric goal ranks | subspaces for the goal k ahead, k = 0..P−1 (Xie 2022 style): angles, VAF, participation ratio | distinct, near-orthogonal rank subspaces with a shared layout of locations | `analysis/egocentric_subspaces.py` |
 | belt shift | decoding the goal k ahead on the step right after a reward, with a decoder trained away from rewards | no dip at the reward: every goal has already moved one slot on | `analysis/egocentric_subspaces.py` |
+| goal-rank subspaces, Xie 2022 in full | late-leg samples, place removed: rank subspaces, split-half and rank-shuffle controls, Procrustes map test per rank, logistic and 2D-bottleneck decoders with the cross-rank (S6C) matrix; built 2026-10-02 and run on C1 GRU s2 and C2 GRU s3 | orthogonal rank subspaces, the maze layout in each, decoders that work within a rank and not across | `analysis/rank_subspaces.py`, `run_rank_subspaces.py` |
 
 Synthetic checks: each planted code wins its own model by ≥ 0.4 R²; place-only and absolute-slot
 codes fail the DSR criterion; a planted conveyor passes the belt shift and place and slots fail it.

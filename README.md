@@ -17,9 +17,13 @@ See `docs/RNN_LOG.md` for dated results with their numbers. In short, as of 2026
 - GRU and LSTM learn new loops with one-shot inference: after one lap, the first return to A is
   usually on a shortest path, on held-out loops with frozen weights.
 - Vanilla and leaky never do, although they memorise 5–35 training loops.
-- Generalisation needs more than 35 training loops, and probably 100–250.
+- Gated cells generalise only when trained on many loops: 0/8 pass at 100 training loops, 7/8 at
+  250 and 12/12 at all 605. Below that they memorise their training loops.
 - A capacity × backprop-length pilot asks whether the ungated cells' failure is an artefact of
   setup.
+- The best nets' goal-rank subspaces are being analysed after Xie et al. 2022.
+
+`docs/HANDOFF.md` is the starting point for a new session.
 
 ## Layout
 
@@ -32,17 +36,19 @@ See `docs/RNN_LOG.md` for dated results with their numbers. In short, as of 2026
 | `src/taskspace_rnns/train_supervised.py` | teacher-forced, passive (windowed and stateful) and DAgger arms |
 | `src/taskspace_rnns/evaluate.py` | held-out tests and the analysis gate |
 | `src/taskspace_rnns/rollout.py` | recording unit activity on held-out loops |
-| `src/taskspace_rnns/analysis/` | lag code, egocentric subspaces, item-27 readouts, planted synthetic codes |
+| `src/taskspace_rnns/analysis/` | lag code, egocentric subspaces, goal-rank subspaces after Xie 2022, item-27 readouts, planted synthetic codes |
+| `src/taskspace_rnns/run_rank_subspaces.py` | the goal-rank analysis of one rollout: results and figure |
 | `src/taskspace_rnns/v5_adapter.py` | scores RNN units with the LEC repo's V5 anchoring engine, unchanged |
 | `src/taskspace_rnns/plotting.py`, `animate.py` | training curves, training vs held-out, held-out animations |
 | `src/taskspace_rnns/make_runs.py` | the runs file for each wave; `--unfinished` lists tasks to resubmit |
 | `sbatch/` | SLURM scripts and runs files |
 | `tests/` | synthetic gates and equivalence tests |
-| `docs/` | `TRAINING_PROCEDURE.md` (how training works, in plain language), `RNN_LOG.md`, `DYNAMICS_ANALYSIS_PLAN.md` |
+| `docs/` | `HANDOFF.md` (start here), `TRAINING_PROCEDURE.md` (how training works, in plain language), `RNN_LOG.md`, `DYNAMICS_ANALYSIS_PLAN.md` |
 | `goal_planning_eckert/` | unmodified copy of Anna-Lena Eckert's `Eckertal/goal_planning` at `main` 0f96f77. Private; keep this repo private unless she agrees. |
 
 Outputs (`trained_models/`, `data/`, `figures/`, `sbatch/slurm_outputs/`) are not versioned. Runs
-and figures are never overwritten.
+and figures are never overwritten. Figures go in one subfolder of `figures/` per kind:
+`training_curves/`, `train_vs_heldout/`, `animations/`, `rank_subspaces/`.
 
 ## Environment
 
@@ -71,12 +77,15 @@ sbatch --array=0-N --time=0-12:00 sbatch/train_array.sbatch sbatch/runs.txt
 sbatch --array=$(python -m taskspace_rnns.make_runs --unfinished sbatch/runs.txt) sbatch/train_array.sbatch sbatch/runs.txt
 
 # figures and animations
-python -m taskspace_rnns.plotting 'trained_models/rl_C1_*' --out figures/<date>_curves.png
-python -m taskspace_rnns.plotting 'trained_models/rl_C1_*' --kind train_vs_heldout --out figures/<date>_memorisation.png
+python -m taskspace_rnns.plotting 'trained_models/rl_C1_*' --name C1_by_level     # -> figures/training_curves/
+python -m taskspace_rnns.plotting 'trained_models/rl_C1_*' --kind train_vs_heldout --name C1   # -> figures/train_vs_heldout/
 python -m taskspace_rnns.animate trained_models/rl_C1_gru_Lnew_s2
 
 # record activity on held-out loops for the analyses
-python -m taskspace_rnns.rollout trained_models/rl_C1_gru_Lnew_s2 --n_loops 151 --n_episodes 4
+python -m taskspace_rnns.rollout trained_models/rl_C1_gru_Lnew_s2 --n_loops 151 --n_episodes 4 --policy slip
+
+# goal-rank subspaces and decoders of one rollout -> data/results/, figures/rank_subspaces/
+python -m taskspace_rnns.run_rank_subspaces data/rollouts/rl_C1_gru_Lnew_s2_slip.npz
 ```
 
 ## Conventions

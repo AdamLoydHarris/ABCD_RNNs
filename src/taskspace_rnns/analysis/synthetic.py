@@ -108,3 +108,26 @@ def plant_two_period(record, maze, kind, n_units=128, noise=0.3, seed=0):
     h[:, periods == a, :half] = plant(record, maze, 'lag_rotated', half, 0, seed)[:, periods == a]
     h[:, periods == b, half:] = plant(record, maze, 'lag_rotated', half, 0, seed + 1)[:, periods == b]
     return h + noise * np.random.default_rng(seed).standard_normal(h.shape)
+
+
+def plant_rank_code(record, maze, shared=False, gains=(1.0, 0.8, 0.6, 0.5), place_gain=1.0,
+                    noise=0.3, n_units=128, seed=0):
+    """
+    Rank subspaces with the maze layout in each (rank_subspaces gate):
+        h = sum_k gain_k Q_k xy(goal k ahead) + E place + noise
+    Q_k are mutually orthogonal 2D subspaces (spatial conveyor), or one shared 2D subspace for all
+    ranks (shared=True). xy is the goal node's position in the maze; E embeds the current place.
+    """
+    rng = np.random.default_rng(seed)
+    P = record['goals'].shape[1]
+    Q = np.linalg.qr(rng.standard_normal((n_units, 2 * P)))[0]          # orthonormal columns
+    Qk = [Q[:, :2] if shared else Q[:, 2 * k:2 * k + 2] for k in range(P)]
+    rc = maze['coords'][:maze['n_nodes']].astype(float)
+    xy = np.column_stack([rc[:, 1], -rc[:, 0]])
+    xy = (xy - xy.mean(0)) / xy.std()
+    h = np.zeros(record['reward'].shape + (n_units,))
+    for k in range(P):
+        h += gains[k] * xy[F.goal_ahead(record, k)] @ Qk[k].T
+    E = rng.standard_normal((maze['n_places'], n_units)) / np.sqrt(n_units)
+    h += place_gain * E[F.input_place(record)] * np.sqrt(n_units) / 4
+    return h + noise * rng.standard_normal(h.shape)

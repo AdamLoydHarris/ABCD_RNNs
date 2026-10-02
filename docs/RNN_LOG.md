@@ -352,3 +352,167 @@ ids, `--unfinished` = 0–23, 48 fast tests pass. Figure rows now split by H and
 **Resume in practice.** Reduced-wave task 19, C1 LSTM level 5 seed 3, timed out at 255M on
 enc1-node10. Resubmitted as job 3674275, it completed from its checkpoint. Task 35, C2 leaky new
 seed 3, on the same node, timed out too and has been resubmitted the same way.
+
+## 2026-10-02 (later) — levels 100 and 250, best nets, goal-rank subspaces, figure folders
+
+**Levels 100 and 250** (array 3671068, 29 of 32 finished at 4e8; C1 and C2, seeds 2 and 3). Gate on
+held-out loops at the last test, by number of training loops, with the reduced wave and pilot:
+
+| level | GRU + LSTM pass | their held-out rewards/100 | their training-loop recall | vanilla + leaky pass | their held-out |
+|---|---|---|---|---|---|
+| 5 | 0/8 | 8.2–11.2 | 0.72–0.88 | 0/8 | 9.6–11.7 |
+| 35 | 0/8 | 10.3–11.5 | 0.57–0.71 | 0/8 | 10.4–11.6 |
+| 100 | 0/8 | 11.3–13.9 | 0.47–0.57 | 0/8 | 10.9–11.9 |
+| 250 | 7/8 (C1 3/4, C2 4/4) | 16.1–23.5 | 0.40–0.49 | 0/8 | 10.8–13.4 |
+| new | 12/12 (C1 8/8 with the pilot, C2 4/4) | 22.8–24.7 | 0.35–0.43 | 0/12 | 10.6–13.7 |
+
+Recall is first-lap legs on a shortest path on training loops; search alone gives about 0.37.
+- **Gated cells switch from memorising to inferring between 100 and 250 training loops.** At level
+  100 they memorise: C1 GRU s3 reaches 24.7 rewards/100 on its training loops and 13.4 on held-out
+  loops.
+- **Ungated cells** pass at no level: 0/44.
+- **Level 250 first passes:** 135–240M steps. C1 GRU s3 fails, at 16.1 held-out and 20.3 training.
+- **Still running:** C1 LSTM 250 s3 (passing, at 295M), C1 leaky 250 s3 and C2 leaky 100 s3, all on
+  this array; C2 leaky new s3 on job 3674761.
+
+n = 2 seeds per cell × condition × level: descriptive.
+
+**Best nets.** The top five gated level-new nets by their last test, re-scored on the same 1,024
+held-out episodes (seed 777, sampled policy, no slip). Rewards/100 (SE over episodes):
+
+| run | rewards/100 | closure vs matched search |
+|---|---|---|
+| rl_C2_gru_Lnew_s3 | 24.65 (0.18) | 0.95 vs 0.39 |
+| rl_C1_gru_Lnew_s0 | 24.50 (0.18) | 0.86 vs 0.36 |
+| rl_C2_lstm_Lnew_s2 | 24.44 (0.17) | 0.93 vs 0.40 |
+| rl_C1_gru_Lnew_s2 | 24.40 (0.16) | 0.86 vs 0.38 |
+| rl_C1_lstm_Lnew_s3 | 24.28 (0.17) | 0.83 vs 0.39 |
+
+They are tied. For the rank analysis the user chose C1 GRU s2, which has the step-0 checkpoint and the
+dense schedule, and C2 GRU s3. Both were recorded on all 151 held-out loops × 4 episodes × 320 steps,
+under two policies: slip (sampled plus 1/6 random moves) and clean.
+
+**Goal-rank subspaces after Xie et al. 2022** (`analysis/rank_subspaces.py`, `run_rank_subspaces.py`).
+Decisions (user): these two nets; samples late in each leg only (last third by time, after the first
+lap); a logistic decoder per rank and Xie's 2D-bottleneck decoder; the map test is Procrustes to the
+maze, plus a visualisation.
+- *Geometry.*
+  - Per-place means are removed from h, then the residual is regressed on one-hot place of the goal k
+    ahead, k = 0..3.
+  - Each rank's subspace is the top 2 PCs of its 9 node vectors.
+  - Comparisons: first (smallest) principal angle and VAF ratio, against split-half and rank-shuffle
+    controls.
+- *Map.* Procrustes to the 3×3 layout, p from 10,000 node-label permutations, Bonferroni 0.0125
+  over 4 ranks.
+- *Decoders.*
+  - 10 folds by loop.
+  - Logistic on place-residualised activity, with raw-activity and place-alone references.
+  - Bottleneck as Xie: γ 20, ρ 0.1, 10 per fold, M initialised at random.
+- *Cross-rank matrix* (Xie fig. S6C), a 4×4 heatmap: how often the rank-r decoder outputs the rank-j
+  goal.
+  - The goals are distinct nodes, so off-diagonals are compared with the rate of a non-goal node,
+    printed beside each row.
+
+Synthetic gate, `tests/test_rank_subspaces.py`, 11 tests passing:
+
+| planted code | result |
+|---|---|
+| spatial conveyor | first angles 70–89°, off-diagonal VAF ≤ 0.07, map p ≤ 0.001 at every rank, within-rank decoding 0.23–0.52, off-diagonals at the non-goal rate, bottleneck M fits the maze (median p 0.002) |
+| shared subspace | angles 6–12°, VAF 0.99, ranks confused (0.22–0.23 vs 0.08) |
+| random conveyor | no map (min p 0.0155) |
+| place only | no map (p ≥ 0.42), decoding at chance |
+
+Three fixes were each forced by a synthetic failure:
+- place is removed before the regression; as a regressor only, place alone made a rank-0 map
+  (p = 0.001);
+- the map test uses Bonferroni, since the random conveyor reached p = 0.0155 at one rank;
+- the bottleneck trains on a fixed batch schedule; a plateau rule stopped early, at CE 2.01 vs 1.66,
+  and M lost the maze (p 0.19).
+
+Cost: about 25 min per rollout at 2 CPUs, most of it the 100 bottleneck decoders. The four rollouts
+were run in the interactive allocation (job 3662852), because the cpu queue was holding tasks on
+priority. Logs: `sbatch/slurm_outputs/rank_subspaces-local-<rollout>.out`.
+
+**Figures are now in one subfolder per kind:** `figures/training_curves/`,
+`figures/train_vs_heldout/`, `figures/animations/` and `figures/rank_subspaces/`. Files are named
+`<YYYY-MM-DD_HHMM>_<name>.{png,pdf}`; `plotting.py` takes `--name` and `--kind`, not `--out`.
+Earlier entries name the old paths:
+- `figures/2026-09-30_pilot_training_curves*` and `figures/2026-10-01_C1_by_level_training_curves_partial*`
+  are now under `training_curves/`;
+- `figures/2026-10-01_wave2r_train_vs_heldout_partial*` is now under `train_vs_heldout/`.
+
+Files were moved, not renamed. One bug was found while doing this: `group_by_task_set` keys became
+4-tuples (condition, level, H, backprop), but one loop still unpacked 2. It is fixed in the second
+commit of 2026-10-02; `a05b27f` has it.
+
+`docs/HANDOFF.md` is a general-purpose handoff for a new session.
+
+**Resubmitted** levels-100/250 tasks 7, 15 and 21 as array 3675143, `--dependency=afterany:3671068`.
+They were at 11.7–11.9 h of their 12 h walltime and resume from their checkpoints.
+
+**Goal-rank subspaces: results** (2026-10-02, 18:00).
+- *Material.* Two nets, C1 GRU s2 and C2 GRU s3, each recorded under two policies: slip (primary)
+  and clean (check).
+- *Samples.* 151 held-out loops × 4 episodes, using 37,904–41,184 late-leg samples per recording.
+- *Decoders.* Cross-validated in 10 folds by loop. Neither the nets nor the decoders' training folds
+  ever saw the test loops.
+- *Outputs.* `data/results/rank_subspaces_<rollout>.{npz,json}` and
+  `figures/rank_subspaces/2026-10-02_*_<rollout>.{png,pdf}`.
+
+| | C1 slip | C1 clean | C2 slip | C2 clean |
+|---|---|---|---|---|
+| first angle next/next+1, next/next+2, next+1/next+2 (deg) | 73, 81, 75 | 74, 81, 79 | 72, 80, 82 | 73, 82, 82 |
+| first angle now/next, now/next+1, now/next+2 | 62, 56, 70 | 68, 62, 45 | 71, 77, 66 | 57, 70, 63 |
+| same rank, split halves: now, next, next+1, next+2 | 25, 14, 16, 12 | 39, 17, 20, 15 | 25, 12, 15, 14 | 51, 15, 19, 16 |
+| ranks shuffled, 95% of angles | 5–11 | 7–14 | 6–12 | 7–14 |
+| VAF among next..next+2, max | 0.06 | 0.04 | 0.06 | 0.05 |
+| VAF, all off-diagonal: mean (max, always involving 'now') | 0.08 (0.18) | 0.11 (0.42) | 0.05 (0.10) | 0.07 (0.18) |
+| VAF, ranks shuffled | 0.97 | 0.95 | 0.96 | 0.94 |
+| map disparity: now, next, next+1, next+2 | 0.70, 0.02, 0.16, 0.05 | 0.94, 0.03, 0.18, 0.06 | 0.76, 0.01, 0.03, 0.04 | 0.78, 0.01, 0.02, 0.04 |
+| map p (floor 0.0001) | 0.17, 1e-4, 1e-4, 1e-4 | 0.91, 1e-4, 4e-4, 1e-4 | 0.31, 1e-4, 1e-4, 1e-4 | 0.36, 1e-4, 1e-4, 1e-4 |
+| logistic, place removed | 0.49, 0.70, 0.73, 0.87 | 0.46, 0.76, 0.75, 0.84 | 0.49, 0.74, 0.78, 0.90 | 0.46, 0.72, 0.76, 0.88 |
+| logistic, raw activity | 0.80, 0.69, 0.74, 0.92 | 0.93, 0.76, 0.76, 0.93 | 0.86, 0.75, 0.80, 0.92 | 0.93, 0.75, 0.79, 0.93 |
+| place alone | 0.57, 0.10, 0.10, 0.20 | 0.74, 0.14, 0.11, 0.25 | 0.58, 0.15, 0.12, 0.19 | 0.75, 0.15, 0.11, 0.27 |
+| 2D bottleneck, place removed | 0.25, 0.56, 0.58, 0.67 | 0.17, 0.65, 0.62, 0.62 | 0.27, 0.59, 0.63, 0.71 | 0.20, 0.59, 0.66, 0.70 |
+| 'next' decoder outputs the next+1 goal (non-goal node) | 0.08 (0.03) | 0.06 (0.03) | 0.05 (0.03) | 0.06 (0.03) |
+| largest off-diagonal, next..next+2 decoder rows, logistic | 0.08 | 0.06 | 0.05 | 0.06 |
+| bottleneck layout M fits the maze (p < 0.05) | 100/100 | 100/100 | 100/100 | 100/100 |
+
+Chance decoding is 1/9 = 0.11. On the planted spatial conveyor, map disparities were 0.00–0.04.
+
+Reading, against the three predictions:
+1. **Orthogonal rank subspaces.**
+   - Next, next+1 and next+2 are near-orthogonal: first angles 72–82°, against 12–20° for two
+     estimates of the same rank and 5–14° with ranks shuffled. VAF among them is ≤ 0.06, against
+     0.63–0.86 for the same rank.
+   - 'Now' is less separated (45–77°), and its own estimate is noisy (25–51°).
+2. **The maze in each subspace.**
+   - Next, next+1 and next+2 each lay the 9 nodes out as the maze: p at the permutation floor in 11
+     of 12 rank × recording cases, and 0.0004 in the twelfth.
+   - 'Now' shows no map (p 0.17–0.91). Late in a leg the agent is near the current goal, so removing
+     place removes most of 'now': raw activity decodes it at 0.80–0.93, place alone at 0.57–0.75,
+     and place-removed activity at 0.46–0.49.
+3. **Rank decoders that generalise to new loops, work within a rank and fail across ranks.**
+   - Logistic within-rank accuracy is 0.70–0.90 for next..next+2.
+   - The 'next' decoder outputs the next+1 goal 0.05–0.08 of the time, against 0.70–0.76 for its own
+     rank. Every off-diagonal in these rows is ≤ 0.08.
+   - This is 2–3× the rate of a non-goal node (0.01–0.03): a small leak, in line with VAF ≈ 0.05.
+   - Xie's 2D bottleneck is lower (0.56–0.71) but shows the same diagonal. Its learned layout M is
+     the maze in all 400 decoders.
+
+With 4 goals, next+2 is also the goal just left. Read backwards, the conveyor is a lag buffer:
+- next+2 = 1 goal back;
+- next+1 = 2 back;
+- next = 3 back.
+
+Decoding falls with time since the visit, from 0.84–0.90 to 0.70–0.76.
+
+**C1 vs C2.** The goal-index input leaves the geometry unchanged. The one visible difference is a
+tighter next+1 map in C2 (disparity 0.02–0.03 vs 0.16–0.18). Slip and clean agree.
+
+**Not established.**
+- *Untrained baseline.* Any input-driven RNN keeps a fading trace of recent places, and next+2 was
+  visited one leg ago. The step-0 checkpoint of C1 GRU s2 exists for this.
+- *'Now'.* It needs samples from earlier in the leg, where it is not collinear with place.
+- *Replication.* n = 1 net per condition: descriptive. The other passing nets, LSTMs included, cost
+  about 25 min each.

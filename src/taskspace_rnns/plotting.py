@@ -11,9 +11,11 @@ Arial 8 pt, no top/right spines, named palettes, saved without auto-cropping.
                            against env steps, one row per condition x level, one line per run
     plot_train_vs_heldout  the same tests on training loops (pale) vs held-out loops (solid),
                            with first-lap legs as the memorisation signature
+    plot_rank_subspaces    Xie et al. 2022-style goal-rank subspaces, map fits and rank decoders
+                           of one rollout (run_rank_subspaces.py)
 
-Example:
-    python plotting.py 'trained_models/rl_C1_*' --out figures/pilot_training_curves.pdf
+Example (writes figures/training_curves/<date>_<name>.png and .pdf):
+    python plotting.py 'trained_models/rl_C1_*' --name C1_by_level
 """
 # %%
 import argparse, glob, json, os
@@ -156,8 +158,8 @@ def plot_training_curves(run_dirs, oracle_reward=None, out_path=None):
                              sharex=True, sharey='col')
     # held-out loops depend on the condition only, so the oracle ceiling does too
     by_condition = {}
-    for (condition, _), dirs in groups.items():
-        by_condition.setdefault(condition, []).extend(dirs)
+    for key, dirs in groups.items():
+        by_condition.setdefault(key[0], []).extend(dirs)
     panels = [('reward_per_100', 'rewards / 100 steps'),
               ('known_shortest', 'known legs on shortest path'),
               ('closure_advantage', 'closure - matched search')]
@@ -250,11 +252,155 @@ def plot_train_vs_heldout(run_dirs, out_path=None):
     return fig
 
 
+# ranks ahead, ordered now -> next+2; GridMaze hexes (Mazarine Blue, Emerald, Lime Punch, Saffron)
+RANK_COLORS = ['#34558B', '#009B77', '#C0D725', '#FFA500']
+RANK_NAMES = ['now', 'next', 'next+1', 'next+2']
+# rank decoders; GridMaze hexes (Classic Blue, Biscay Bay, Greenery), Stone for place alone
+DECODER_COLORS = {'logistic, place removed': '#0F4C81', 'logistic, raw activity': '#00A6A6',
+                  '2D bottleneck, place removed': '#88B04B', 'place alone': '#B4B2A9'}
+TRUE_SHUFFLE = {'true': '#C03030', 'shuffle': '#555555'}
+
+
+def draw_layout(ax, points, maze, color):
+    """9 node points joined by the maze's edges, on equal axes"""
+    n = maze['n_nodes']
+    for p in range(n, maze['n_places']):
+        a, b = [q for q in maze['next_place'][p] if q < n]
+        ax.plot(points[[a, b], 0], points[[a, b], 1], color=NEUTRAL['maze'], lw=0.8, zorder=1)
+    ax.scatter(points[:, 0], points[:, 1], s=14, color=color, zorder=2)
+    ax.set_aspect('equal')
+    ax.set_xticks([])
+    ax.set_yticks([])
+
+
+def heatmap(ax, mat, vmax, labels, title, fmt='{:.2f}'):
+    """Rank x rank matrix with its values written in"""
+    ax.imshow(mat, cmap='viridis', vmin=0, vmax=vmax)
+    for (i, j), v in np.ndenumerate(mat):
+        ax.text(j, i, fmt.format(v), ha='center', va='center', fontsize=6,
+                color='white' if v < 0.6 * vmax else 'black')
+    ax.set_xticks(range(len(labels)), labels, rotation=45, ha='right')
+    ax.set_yticks(range(len(labels)), labels)
+    ax.set_title(title)
+
+
+def cross_rank_heatmap(ax, cross, vmax, title):
+    """
+    Xie fig. S6C as a rank x rank matrix: row = decoder, column = how often its output is the goal
+    at that rank. The four goals are distinct nodes, so off-diagonals are compared with each row's
+    rate per non-goal node, written beside the row, not with zero.
+    """
+    P = cross.shape[0]
+    heatmap(ax, cross[:, :P], vmax, RANK_NAMES[:P], title)
+    ax.text(P - 0.35, -0.6, 'non-goal', fontsize=6, color=NEUTRAL['reference'], va='bottom')
+    for k in range(P):
+        ax.text(P - 0.35, k, f'{cross[k, P]:.2f}', fontsize=6, color=NEUTRAL['reference'], va='center')
+    ax.set_xlabel('decoded node = goal at')
+
+
+def plot_rank_subspaces(res, maze, title='', out_path=None):
+    """
+    Xie et al. 2022-style summary of one rollout's goal-rank subspaces (run_rank_subspaces.py).
+    Row 1: each rank's 9 node vectors in its 2D subspace, Procrustes-aligned to the maze and drawn
+    at their own size (encoding strength), joined by the maze's edges.
+    Row 2: variance of the node vectors per PC; first principal angles and VAF between ranks, with
+    split-half estimates of the same rank on the diagonals; angles against ranks shuffled.
+    Row 3: within-rank decoding on held-out loops; the cross-rank matrices of the logistic and the
+    2D-bottleneck decoders; the bottleneck decoders' shared layout M.
+    """
+    setup_style()
+    P, n_nodes = len(res['map_p']), maze['n_nodes']
+    fig, axes = plt.subplots(3, 4, figsize=(8.0, 8.2))
+
+    scaled = [m / np.linalg.norm(m) * s for m, s in zip(res['map_aligned'], res['map_scale'])]
+    lim = 1.15 * max(np.abs(x).max() for x in scaled)
+    for k in range(P):
+        ax = axes[0, k]
+        draw_layout(ax, scaled[k], maze, RANK_COLORS[k])
+        ax.set_xlim(-lim, lim)
+        ax.set_ylim(-lim, lim)
+        ax.set_title(f"goal {RANK_NAMES[k]}\ndisparity {res['map_disparity'][k]:.2f}, p {res['map_p'][k]:.2g}")
+
+    ax = axes[1, 0]
+    for k in range(P):
+        ev = np.cumsum(res['explained'][k])[:n_nodes - 1]
+        ax.plot(np.arange(1, len(ev) + 1), ev, color=RANK_COLORS[k], lw=1, marker='o', ms=2,
+                label=RANK_NAMES[k])
+    ax.axvline(2, color=NEUTRAL['reference'], lw=0.6, ls=':')
+    ax.set_xticks([1, 2, 4, 6, 8])
+    ax.set_xlabel('PCs of the node vectors')
+    ax.set_ylabel('cumulative variance explained')
+    ax.legend(frameon=False, fontsize=6)
+
+    angle, vaf = res['angle'].copy(), res['vaf'].copy()
+    np.fill_diagonal(angle, res['split_angle'].mean(0))
+    np.fill_diagonal(vaf, res['split_vaf'].mean(0))
+    heatmap(axes[1, 1], angle, 90, RANK_NAMES[:P], 'first principal angle (deg)\ndiagonal: split halves', '{:.0f}')
+    heatmap(axes[1, 2], vaf, 1, RANK_NAMES[:P], 'VAF of row rank in column\ndiagonal: split halves')
+
+    ax = axes[1, 3]
+    pairs = [(a, b) for a in range(P) for b in range(a + 1, P)]
+    x = np.arange(len(pairs))
+    lo, hi = np.percentile([res['null_angle'][:, a, b] for a, b in pairs], [2.5, 97.5], axis=1)
+    ax.vlines(x, lo, hi, color=TRUE_SHUFFLE['shuffle'], lw=3, alpha=0.4, label='ranks shuffled, 95%')
+    ax.plot(x, [res['angle'][a, b] for a, b in pairs], 'o', ms=3, color=TRUE_SHUFFLE['true'], label='real')
+    ax.set_xticks(x, [f'{RANK_NAMES[a]} / {RANK_NAMES[b]}' for a, b in pairs], rotation=45, ha='right')
+    ax.set_ylim(0, 90)
+    ax.set_yticks([0, 30, 60, 90])
+    ax.set_ylabel('first principal angle (deg)')
+    ax.legend(frameon=False, fontsize=6, loc='center')
+
+    ax = axes[2, 0]
+    series = {'logistic, place removed': res['logistic_residual_accuracy'],
+              'logistic, raw activity': res['logistic_raw_accuracy'],
+              '2D bottleneck, place removed': res['bottleneck_accuracy'],
+              'place alone': res['logistic_place_only_accuracy']}
+    for i, (name, acc) in enumerate(series.items()):
+        ax.plot(np.arange(P) + 0.08 * (i - 1.5), acc, 'o-', ms=3, lw=0.8, color=DECODER_COLORS[name], label=name)
+    ax.axhline(1 / n_nodes, color=NEUTRAL['reference'], lw=0.6, ls='--', label='chance')
+    ax.set_xticks(range(P), RANK_NAMES[:P], rotation=45, ha='right')
+    ax.set_ylim(0, 1)
+    ax.set_ylabel('within-rank accuracy, held-out loops')
+    ax.legend(frameon=False, fontsize=6, loc='upper center', bbox_to_anchor=(0.5, -0.32))
+
+    vmax = max(res['logistic_residual_cross_rank'][:, :P].max(), res['bottleneck_cross_rank'][:, :P].max())
+    cross_rank_heatmap(axes[2, 1], res['logistic_residual_cross_rank'], vmax, 'logistic decoders')
+    cross_rank_heatmap(axes[2, 2], res['bottleneck_cross_rank'], vmax, '2D-bottleneck decoders')
+    axes[2, 1].set_ylabel('decoder for goal')
+    axes[2, 2].set_yticklabels([])
+
+    ax = axes[2, 3]
+    median = int(np.argsort(res['bottleneck_M_disparity'])[len(res['bottleneck_M_disparity']) // 2])
+    draw_layout(ax, res['bottleneck_M_aligned'][median], maze, NEUTRAL['agent'])
+    ax.set_title(f"bottleneck layout M, median fit\nof {len(res['bottleneck_M_p'])}: "
+                 f"median p {np.median(res['bottleneck_M_p']):.2g}")
+
+    fig.suptitle(f"{title}\n{res['n_samples']:,} late-leg samples (last third of each leg after lap 1), "
+                 f"{res['n_loops']} held-out loops, {res['n_episodes']} episodes", fontsize=8)
+    fig.subplots_adjust(left=0.09, right=0.95, top=0.89, bottom=0.17, wspace=0.65, hspace=0.7)
+    if out_path is not None:
+        save(fig, out_path)
+    return fig
+
+
+# figure kinds and the subfolder of figures/ each one is saved in
+FIGURE_DIRS = {'curves': 'training_curves', 'train_vs_heldout': 'train_vs_heldout'}
+
+
+def figure_paths(kind, name):
+    """figures/<subfolder>/<YYYY-MM-DD_HHMM>_<name>.png and .pdf"""
+    import datetime
+    from taskspace_rnns.utils import return_paths
+    stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M')
+    folder = return_paths()['figures'] / FIGURE_DIRS[kind]
+    return [folder / f'{stamp}_{name}.{ext}' for ext in ('png', 'pdf')]
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description='Training-curve figures for a set of runs')
     parser.add_argument('runs', help="glob of run directories, e.g. 'trained_models/rl_C1_*'")
-    parser.add_argument('--out', required=True, help='figure path (.pdf or .png)')
-    parser.add_argument('--kind', default='curves', choices=['curves', 'train_vs_heldout'],
+    parser.add_argument('--name', required=True, help="short name, e.g. 'C1_C2_by_level'")
+    parser.add_argument('--kind', default='curves', choices=list(FIGURE_DIRS),
                         help='held-out curves, or training vs held-out loops (memorisation)')
     return parser.parse_args()
 
@@ -265,5 +411,7 @@ if __name__ == '__main__':
     args = parse_args()
     run_dirs = [d for d in glob.glob(args.runs) if (Path(d) / 'history.jsonl').exists()]
     plot = plot_training_curves if args.kind == 'curves' else plot_train_vs_heldout
-    plot(run_dirs, out_path=args.out)
-    print(f'{len(run_dirs)} runs -> {args.out}')
+    fig = plot(run_dirs)
+    for path in figure_paths(args.kind, args.name):
+        save(fig, path)
+        print(f'{len(run_dirs)} runs -> {path}')
