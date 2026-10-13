@@ -1,5 +1,7 @@
 # How the RL agents are trained
 
+The formal methods, with equations and parameter tables, are in [methods/03_training.md](methods/03_training.md).
+
 This is exactly what `src/taskspace_rnns/train_a2c.py` does, as run for the pilot (array 3668057,
 2026-09-29). Every number is the code's default unless marked otherwise. The supervised arms are
 described briefly at the end; none has been run yet.

@@ -14,6 +14,11 @@ training length, each from a random start and rotation. Two policies:
 Saved per run to data/rollouts/<run id>_<policy>.npz, all (n_steps, n_episodes) unless noted:
     h (n_steps, n_episodes, n_hidden), place, reward, goal_idx, at_node, action,
     goals (n_episodes, max_period) places, periods (n_episodes,), loop_id (n_episodes,), start
+
+Supervised nets load too (heads and input by objective). A DAgger net acts through its action
+head, like an agent. A passive observer (window, stateful) does not act: it watches the
+full-knowledge oracle with 1/6 random moves, as in its training, and is saved as
+<run id>_oracle.npz (record_watcher).
 """
 # %%
 import argparse
@@ -25,6 +30,7 @@ from taskspace_rnns.maze_env import build_maze, MazeEnv
 from taskspace_rnns.tasks import CONDITIONS, make_task_set
 from taskspace_rnns.agents import build_agent, input_size
 from taskspace_rnns.evaluate import run_episodes
+from taskspace_rnns.train_supervised import HEAD, WINDOW
 from taskspace_rnns.utils import return_paths
 
 POLICIES = {'slip': 1 / 6, 'clean': 0.0}
@@ -38,7 +44,10 @@ def load_agent(run_dir, checkpoint=None):
     cond = CONDITIONS[args['condition']]
     maze = build_maze(cond['maze'])
     goal_input_size = max(cond['periods']) if cond['goal_input'] else 0
-    agent = build_agent(args['cell'], input_size(maze, goal_input_size), 'rl', args.get('n_hidden', 128))
+    objective = args.get('objective')                          # None: an RL agent
+    heads = 'rl' if objective is None else HEAD[objective]
+    n_in = input_size(maze, goal_input_size, prev_action=objective in (None, 'dagger'))
+    agent = build_agent(args['cell'], n_in, heads, args.get('n_hidden', 128))
     agent.load_state_dict(saved['state_dict'])
     return agent, args, maze
 
@@ -68,8 +77,42 @@ def record_agent(run_dir, policy='slip', n_loops=6, n_episodes=20, seed=0):
     goals, periods, loop_id = make_held_out_episodes(task_set, maze, n_loops, n_episodes, rng)
     env = MazeEnv(maze, len(goals), seed=seed)
     record = run_episodes(agent, env, goals, periods, args['episode_len'], goal_input_size,
-                          slip=POLICIES[policy], record_hidden=True)
+                          slip=POLICIES[policy], record_hidden=True,
+                          head='policy' if 'policy' in agent.heads else 'action')
     record['loop_id'] = loop_id
+    return record
+
+
+def window_states(cell, X, window=WINDOW):
+    """(T, E, N) for her window observer: at each step the last state of the window of inputs
+    ending there (at most `window` steps, from zeros), as her sliding readout computes it"""
+    cell.eval()
+    X = torch.as_tensor(X, dtype=torch.float32)
+    H = []
+    with torch.no_grad():
+        for t in range(len(X)):
+            state = cell.init_state(X.shape[1])
+            for s in range(max(0, t - window + 1), t + 1):
+                state = cell.step(X[s], state)
+            H.append(cell.hidden(state).numpy())
+    return np.array(H)
+
+
+def record_watcher(run_dir, n_loops=151, n_episodes=4, seed=0):
+    """
+    A passive observer (window or stateful arm) watching the full-knowledge oracle, 1/6 of moves
+    random as in its training, on held-out loops; the record format of record_agent. h is the net's
+    state at each step: the stateful net run through the whole episode, the window net's last state
+    of the window ending at that step.
+    """
+    from taskspace_rnns.analysis.connectivity import network_inputs, drive_cell
+    from taskspace_rnns.analysis.synthetic import planted_behaviour
+    agent, args, maze = load_agent(run_dir)
+    cond = CONDITIONS[args['condition']]
+    goal_input_size = max(cond['periods']) if cond['goal_input'] else 0
+    record, _ = planted_behaviour(args['condition'], n_loops, n_episodes, args['episode_len'], seed=seed, teacher='full')
+    X = network_inputs(record, maze, goal_input_size, prev_action=False)
+    record['h'] = window_states(agent.cell, X) if args['objective'] == 'window' else drive_cell(agent.cell, X)
     return record
 
 
@@ -86,11 +129,16 @@ def parse_args():
 if __name__ == '__main__':
 
     args = parse_args()
-    out = return_paths()['rollouts'] / f'{Path(args.run_dir).name}_{args.policy}.npz'
+    objective = torch.load(Path(args.run_dir) / 'model.pt', weights_only=False)['args'].get('objective')
+    watcher = objective in ('window', 'stateful')
+    out = return_paths()['rollouts'] / f"{Path(args.run_dir).name}_{'oracle' if watcher else args.policy}.npz"
     if out.exists():
         raise FileExistsError(f'{out} exists; rollouts are never overwritten')
 
-    record = record_agent(args.run_dir, args.policy, args.n_loops, args.n_episodes)
+    if watcher:
+        record = record_watcher(args.run_dir, args.n_loops, args.n_episodes)
+    else:
+        record = record_agent(args.run_dir, args.policy, args.n_loops, args.n_episodes)
     record['h'] = record['h'].astype(np.float16)     # halves disk; ample precision for regressions
     np.savez_compressed(out, **record)
     print(f"Saved {out}: {record['h'].shape[1]} episodes x {record['h'].shape[0]} steps")

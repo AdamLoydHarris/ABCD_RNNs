@@ -1,8 +1,10 @@
-# Handoff: ABCD_RNNs (Taskspace_abstraction_RNNs), 2026-10-02
+# Handoff: ABCD_RNNs (Taskspace_abstraction_RNNs), 2026-10-02, updated 2026-10-12
+
+> **Superseded on 2026-10-13 by [`HANDOFF_2026-10-13.md`](HANDOFF_2026-10-13.md).** Kept as it was.
 
 For a new session picking up this project with no context. Read this, then `README.md`, then the
 newest entries of `docs/RNN_LOG.md`, which is the dated record. Every number here comes from the log
-or was measured on 2026-10-02.
+or was measured on the date given.
 
 ## 1. The project
 
@@ -86,22 +88,23 @@ reward. Supervised arms (her passive observer, teacher forcing, DAgger) are buil
 | what | where |
 |---|---|
 | repo | `/ceph/behrens/adam_harris/Taskspace_abstraction_RNNs`, git, branch `main` |
-| remote | `git@github.com:AdamLoydHarris/ABCD_RNNs.git` (private). Commits: `a05b27f` (env, training, gate, readouts, docs); a second on 2026-10-02 (rank subspaces, figure folders, this handoff) |
+| remote | `git@github.com:AdamLoydHarris/ABCD_RNNs.git` (private). Commits: `a05b27f` (env, training, gate, readouts, docs) and `f8802b9` (rank subspaces, figure folders, this handoff), pushed 2026-10-02. Everything since is uncommitted: commit only when the user asks |
 | her code | `goal_planning_eckert/`: unmodified copy of `Eckertal/goal_planning` `main` @ 0f96f77 |
 | package | `src/taskspace_rnns/`; module table in `README.md` |
-| docs | `docs/TRAINING_PROCEDURE.md` (plain-language procedure), `docs/RNN_LOG.md` (results), `docs/DYNAMICS_ANALYSIS_PLAN.md` (analysis plan), this file |
+| docs | `docs/TRAINING_PROCEDURE.md` (plain-language procedure), `docs/RNN_LOG.md` (results), `docs/DYNAMICS_ANALYSIS_PLAN.md` (analysis plan; §12 is the weights-and-connectivity brainstorm), `docs/RANK_SUBSPACE_FIGURES.md` (how to read the rank-subspace figures), `docs/methods/` (formal and plain-language methods, 01–10; 09 is connectivity and 10 the readout, path integration, weight change and lesions, each with a figure guide), this file |
 | user's todo for this repo | `todo.txt`: items 1 and 3 are in the capacity × backprop pilot; item 2 is deferred |
 | plan of record | `~/.claude/plans/herres-a-link-to-serialized-church.md`: current plan at top, then done plans, then the approved project plan |
 | papers (not versioned) | `science.abm0204-2.pdf` (Xie et al. 2022) and `science.abm0204_sm.pdf` (supplement), repo root |
 | trained nets | `trained_models/<run id>/`: `history.jsonl`, `checkpoints/`, `model.pt` when finished, `training_curve.pdf` |
 | recordings | `data/rollouts/<run>_<policy>.npz` |
 | analysis results | `data/results/` |
-| figures | `figures/{training_curves,train_vs_heldout,animations,rank_subspaces}/<date>_<name>.*` |
+| figures | `figures/{training_curves,train_vs_heldout,animations,rank_subspaces,supervised_curves,connectivity,mechanism}/<date>_<name>.*` |
 | cluster logs | `sbatch/slurm_outputs/`; every log ends in `EXIT=<code>` |
 | memory | `~/.claude/projects/-ceph-behrens-adam-harris/memory/rnn-project-principles.md`, `user-adam-harris.md`, `feedback-never-delete.md` |
 
 **Run ids:** `rl_<condition>_<cell>_L<level>_s<seed>[_h<H>][_bptt<k>]`, e.g. `rl_C1_gru_Lnew_s2`,
-`rl_C1_vanilla_Lnew_s3_h230_bptt64`.
+`rl_C1_vanilla_Lnew_s3_h230_bptt64`. Supervised: `<objective>_<condition>_<cell>_L<level>_s<seed>[_bptt<k>]`,
+e.g. `window_C2_lstm_L35_s3`, `stateful_C1_gru_L100_s2_bptt64`, `dagger_C1_leaky_Lnew_s2_bptt64`.
 
 ## 5. Environment, cluster, commands
 
@@ -120,6 +123,10 @@ python -m taskspace_rnns.plotting 'trained_models/rl_C1_*' --kind train_vs_heldo
 python -m taskspace_rnns.animate trained_models/<run>                     # or sbatch/animate.sbatch <run dirs>
 python -m taskspace_rnns.rollout trained_models/<run> --n_loops 151 --n_episodes 4 --policy slip   # then clean
 python -m taskspace_rnns.run_rank_subspaces data/rollouts/<run>_<policy>.npz                       # or sbatch/rank_subspaces.sbatch
+python -m taskspace_rnns.train_supervised --objective stateful --condition C1 --cell gru --level 35 --seed 3 --total_steps 4e8 --resume --bptt 64
+python -m taskspace_rnns.plotting 'trained_models/[wsd]*_C[12]_*' --kind supervised --name <name>    # passive grid + DAgger; the glob must exclude rl_ runs
+python -m taskspace_rnns.run_connectivity trained_models/<run> --rollout data/rollouts/<run>_slip.npz --tag <tag>   # ~1 min, 4 threads
+python -m taskspace_rnns.run_mechanism trained_models/<run> --rollout data/rollouts/<run>_slip.npz --tag <tag>      # ~1-2 min; needs the step-0 checkpoint
 ```
 
 **Cluster.**
@@ -131,8 +138,9 @@ python -m taskspace_rnns.run_rank_subspaces data/rollouts/<run>_<policy>.npz    
   walltimes with `--resume`, and timed-out tasks are resubmitted with `--unfinished`.
   - Never resubmit a task that is still running or pending: `--unfinished` only checks for
     `model.pt`.
-- **Interactive allocation:** job 3662852 on enc1-node10, 8 CPUs, ends about 2026-10-06. Short
-  compute can run there; the rank-subspace runs of 2026-10-02 did.
+- **Interactive allocation:** job 3662852 on enc1-node10 ended about 2026-10-06; from 2026-10-08
+  (still on 2026-10-12) the session runs in job 3699347 on enc1-node12, 8 CPUs. Short compute runs
+  there: the rank-subspace runs of 2026-10-02 and the connectivity runs of 2026-10-12 did.
 - **Other jobs.** The user's other jobs in the queue (lfp_anat, resumeks, resort, v5_lec_poi,
   ek_syn_lec) belong to other projects. Leave them alone.
 
@@ -167,6 +175,15 @@ python -m taskspace_rnns.run_rank_subspaces data/rollouts/<run>_<policy>.npz    
     length. Permutation p < 0.05.
 
   A loop-blind walker passes in 0–1 of 20 seeds; the belief oracle passes.
+- **Supervised arms** (`train_supervised.py`; detail in `docs/methods/03_training.md`).
+  - *window* (hers): watch the full-knowledge oracle in 25-step windows from a zero state, and
+    predict where the next reward will be.
+  - *stateful*: the same observer through whole episodes, predicting at every step.
+  - *DAgger*: act with the RL input, while the belief oracle labels every node step.
+  - Budgets count network steps. The schedule, checkpoints and exact resume are as in RL, and
+    `--bptt` applies to stateful and DAgger.
+  - Gates: for the passive arms, accuracy ≥ 0.8 at the step right after a reward, after lap 1; for
+    DAgger, the RL gate.
 - **Memorisation signature.** First-lap legs on a shortest path on *training* loops, i.e. legs to a
   goal not yet found in this episode. Only recall of a known loop lifts this above search, about
   0.37.
@@ -218,7 +235,7 @@ recorded on all 151 held-out loops × 4 episodes × 320 steps:
 - *slip* samples the policy plus 1/6 random moves and is primary; *clean* samples the policy only and
   is the check.
 
-### 7.3 Capacity × backprop-length pilot (array 3674751, running)
+### 7.3 Capacity × backprop-length pilot (array 3674751 and resubmissions; finished 2026-10-05)
 
 Do the ungated cells fail because of their capacity, or because backprop is truncated at 32 steps?
 - **Capacity.** Vanilla and leaky at H 230 (60,495 parameters, matching GRU-128's 60,549) and H 268
@@ -226,8 +243,14 @@ Do the ungated cells fail because of their capacity, or because backprop is trun
 - **Backprop.** 64-step backprop for all four cells.
 - **Design.** Crossed, C1 level new, seeds 2 and 3, 4e8 steps: 24 runs. The references are the
   H 128, backprop 32 runs above.
-- **Status.** At 1–195M steps, none of the 9 started runs passes; held-out 9.3–12.0. Tasks 11–23
-  are queued.
+- **Status, 2026-10-08.** All 24 finished.
+  - Vanilla: 0/12.
+  - Gated cells: 8/8, first passing at 60–90M steps with backprop 64, against 145–350M with 32.
+  - Leaky: 1/12. Leaky H 230 with backprop 64, seed 2, passes (first at 340M; 22.6 held-out, known
+    legs 0.95).
+  - Backprop 64 lifts every leaky run, and those curves are still rising at 4e8.
+
+  Details are in `RNN_LOG.md`, 2026-10-08.
 
 ### 7.4 Goal-rank subspaces after Xie et al. 2022 (2026-10-02)
 
@@ -287,28 +310,115 @@ Notes:
 - next+2 is also the goal just left, so the conveyor read backwards is a lag buffer, and decoding
   falls with time since the visit.
 
+**By third of the leg (2026-10-03; `RNN_LOG.md`).** The late-leg 'now' map is carried by the
+place code, and so is next+2's early in the leg, where the agent stands on the goal it just left.
+- The nets' own place code is itself a maze map.
+- Mid-leg, with place removed, all four ranks have their own maps, 'now' included (disparity
+  0.01), with decoders at 0.65–0.82.
+- Tools: `run_rank_subspaces.py --window early|mid|late --keep_place`; `--grid` draws one page per
+  net, splitting each place-kept map into place part + rest.
+
+**Animation (2026-10-03).** `animate.py --subspaces <rollout> --loop 39 [--keep_place]` plays a held-out
+episode beside its activity projected into each rank subspace, fitted with that loop left out.
+Per-step points are noisy (about one node spacing off; on the right node 42–66% of steps), so the
+bold point is the mean over the current leg so far.
+
 **Not established:**
 - the untrained baseline (step-0 checkpoint, driven with the same inputs);
-- 'now' in a window where it is not collinear with place;
+- whether the last move, which is also in the input, explains next+2 mid-leg;
 - replication: n = 1 net per condition.
 
-## 8. Jobs in flight, and the second commit
+### 7.6 Supervised pilot (job 3750203, submitted 2026-10-12 11:43; results 2026-10-13 in `RNN_LOG.md`)
 
-| array | what | state at 2026-10-02 17:40 | action |
+**Results, 2026-10-13.**
+- DAgger generalises from 100 training loops in 12/12 runs (RL: 0/8), the leaky cell included.
+- The passive observers' threshold is still between 100 and 250 loops.
+- C4 (ABC/AB) passive: 11/12 pass from its 112 loops, pooled; 8/12 pass on each period alone
+  (window 6/6, stateful 2/6: AB is the weak period).
+- The figure below is the first look of 2026-10-12.
+
+- **Design.** Window, stateful and DAgger × C1 and C2 × GRU, LSTM and leaky × levels 35, 100, 250
+  and new × seeds 2 and 3: 144 runs. 4e8 network steps; backprop 64 for stateful and DAgger.
+- **Why.** In RL, generalising needs 100–250 training loops, and C4 (ABC/AB) has only 90 + 22. Does
+  dense supervision lower that number?
+- **First look** (passive arms, 45–110M steps). Gate passes on held-out loops:
+
+  | level | passive arms passing | held-out accuracy |
+  |---|---|---|
+  | 35 | 0/24 | 0.23–0.38 (memorised: training 0.99–1.00) |
+  | 100 | 1/23 | 0.64–0.84 (partial; plateaued) |
+  | 250 | 22/22 | 0.87–1.00 |
+  | new | 22/22 | 0.94–1.00 |
+
+- **Reading so far.**
+  - Supervised observers pass at 250 loops within 10–45M steps, the leaky cell included.
+  - The loop threshold looks the same as in RL: between 100 and 250 loops.
+  - DAgger is the arm comparable with RL, and it had not started at 12:35.
+- **Figures.** `figures/supervised_curves/2026-10-12_1231_supervised_pilot_partial_passive.*`.
+
+### 7.7 Connectivity of the two best GRUs (2026-10-12; `RNN_LOG.md`, methods 09)
+
+The network's step is read in the goal-rank basis, via Jacobian blocks, the input sweep, the GRU's
+terms and gates by plane, goal-vs-place, and the unit wiring. Results are `_v5`.
+- At a reward, next → now is a full, map-preserving transfer (1.13, 0.97; exact 1.41). Further
+  shifts are weaker (0.37–0.58), and there is no wrap through the connections.
+- 'now' holds the vector from the agent to the goal: the place term is equal and opposite to the
+  goal term (ratios 0.91 and 1.00, cosines 0.98 and 1.00).
+- The reward input's weight on the update gate is most negative for the 'now' plane (−1.57,
+  −1.44). Its z falls from 0.47–0.53 to 0.31–0.32, and the candidate carries the shift.
+- The candidate's place-input weights are a maze map. There is no unit-level wiring motif.
+- Next analyses: `DYNAMICS_ANALYSIS_PLAN.md` §12b and §12c.
+
+### 7.8 How the conveyor is read, kept, learned and needed (2026-10-12 afternoon; methods 10)
+
+Run on the two GRUs and the passing leaky net (`rl_C1_leaky_Lnew_s2_h230_bptt64`; its connectivity is
+`_v6`). Results are `mechanism_<run>_v2`.
+- **Readout.** The policy reads its move from the vector in 'now'. Each move's preferred direction
+  there is its own (cosine 0.97–1.00), and ablating 'now' moves the policy far (KL 1.4–9.8).
+- **Keeping the vector.** It is carried in the state, not recomputed from a stored goal. A real step
+  moves the GRUs' vector by 0.74 and 1.01 of the step, mostly through the current place and the last
+  move; the leaky net leans on a difference of places.
+- **Learned weights.** The change is about 5× the initial weights, lower-rank than random, and
+  concentrated on the planes. The next → now shift is written into the recurrent weights.
+- **Lesions.** A plane wiped at one reward breaks the predicted later leg, the diagonal. The reward
+  switches the conveyor through the candidate: flattening its reward weights removes inference,
+  while flattening the update gate's barely matters.
+- **The leaky net** is a looser version: overlapping planes (27–34°) and smeared lesions.
+- **Vector, not the next move** (`run_vector_or_action.py`).
+  - On north-then-east legs 'now' points north-east and then east, with a length that follows the
+    remaining distance. A code for the next move would point north and then east, at a constant
+    length.
+  - The move adds only 0.03–0.06 of unique R², against 0.21–0.30 for the offset.
+  - It saturates for goals 2 nodes away.
+- **Steering** (`run_steering.py`).
+  - A target written into 'now' sends the agent there (0.68–0.71 of episodes, against 0.05–0.07
+    intact), and one write is enough.
+  - The real goal written over is lost.
+  - A target written into 'next' is where the agent goes after the next reward (0.52–0.58).
+- **Only copy** (`run_goal_information.py`).
+  - The current goal is decodable outside 'now', but that copy is slaved to it: one step after a
+    write it has largely let go of the real goal.
+  - The vector's distance is its least separable dimension (radial d′ about 0.8, against about 1.9
+    between directions), and the policy pays nothing for it.
+- **The objective decides the code** (`run_objective.py`; 2026-10-13).
+  - RL holds a vector; DAgger mostly a vector.
+  - The passive observers hold the goal's location, as a near one-hot (0.31–0.40 of the code in 2
+    dimensions).
+  - Passive recordings come from `rollout.record_watcher`, as `<run>_oracle.npz`.
+
+## 8. Jobs in flight
+
+| job | what | state at 2026-10-13 15:55 | action |
 |---|---|---|---|
-| 3671068 | levels 100 / 250, 32 runs | 29 finished; tasks 7 (C1 leaky 250 s3), 15 (C1 LSTM 250 s3), 21 (C2 leaky 100 s3) at the 12 h limit | resubmitted as 3675143 (`--array=7,15,21`, `--dependency=afterany:3671068`); they resume from checkpoints. Check `--unfinished` again when it ends |
-| 3674751 | capacity × backprop pilot, 24 runs | 0–10 running, 11–23 pending | wait; resubmit timeouts the same way with its runs file |
-| 3674761 | reduced wave task 35, C2 leaky new s3 (105M) | pending | wait |
-| 3668057 | pilot | done; leaky s1 stopped at 125M | leave it: pilot checkpoints lack optimiser state, so it cannot resume exactly |
+| 3750203 → 3763294 | supervised pilot, 144 runs | complete 2026-10-13 (`--unfinished` empty); final figures `figures/supervised_curves/2026-10-13_1523_supervised_pilot_final_{passive,dagger}` | — |
+| 3750315 | C4 supervised, 12 runs | finished (11/12 pass pooled; 8/12 on each period alone) | — |
+| 3764582 | wave 8: C4 DAgger (12) and RL control (6), backprop 64, 4e8 steps; `sbatch/runs_wave8_C4_dagger_rl.txt` | submitted 15:51; all 18 running, step-0 scores logged | resubmit timeouts with `make_runs --unfinished` once nothing is running; then figures and the gate table by period |
 
-**Second commit (2026-10-02).** The second of the two commits agreed with the user, after
-`a05b27f`. It contains:
-- `analysis/rank_subspaces.py`, `plant_rank_code` in `analysis/synthetic.py`,
-  `tests/test_rank_subspaces.py`, `run_rank_subspaces.py`, `sbatch/rank_subspaces.sbatch`;
-- in `plotting.py`, the figure-subfolder CLI and `plot_rank_subspaces`;
-- the fix for a bug in `a05b27f`: `group_by_task_set` keys are 4-tuples (condition, level,
-  n_hidden, bptt), and the old `for (condition, _), dirs in ...` unpack crashed;
-- README edits, log entries and this handoff.
+- All earlier arrays have finished.
+- Wave 1's leaky s1 stays stopped at 125M on purpose: pilot checkpoints lack optimiser state.
+
+**Commits.** `a05b27f` and `f8802b9` (2026-10-02, pushed). Nothing since is committed. The user has
+been asked and has not yet answered.
 
 ## 9. Gotchas, and bugs already fixed (don't reintroduce them)
 
@@ -328,8 +438,31 @@ Notes:
 - A resumed run recomputes its next test point from the schedule; loading it skipped later tests.
 - The windowed backprop equals the plain loop exactly only if `policy.probs` is built in the same
   order (an earlier version differed by 1e-8). The equivalence test guards this.
+- The supervised DAgger window (`act_dagger_chunk`) must draw random numbers in the same order as
+  the plain loop. `tests/test_supervised_windows.py` guards it.
 
 **Analysis**
+- Map tests: one of the seeded relabellings (draw 425 with seed 0) is a symmetry of the maze, so it
+  reproduces the layout exactly, and rounding decided whether it counted. Ties now count (tolerance
+  1e-9; 2026-10-12).
+- Connectivity:
+  - The rank-subspace basis is not good enough for it: the previous move, in the input, tilts the
+    planes. Use `connectivity.rank_basis`, which removes the mean per input combination and fits
+    each rank on its least-confounded thirds.
+  - Read the planes in oblique coordinates ($c = G^{-1}Vh$). Orthogonal projection shows the planes'
+    overlap as cross-talk.
+  - The unit-level null is a rotation of the unit basis. A label shuffle passes rotated codes.
+  - `jacobians` refuses the LSTM, whose state also holds $c$.
+- `load_agent` returns a net in training mode. Call `agent.eval()` before stepping a leaky cell by
+  hand, or its training noise is on (`run_episodes` does this itself).
+- The single-input sweeps (place only, move only) feed combinations a real step never gives. Read
+  them with `step_sweep` and `trajectory_update`, which stay on real steps.
+- A stored goal and a vector to it both map the current goal, so the fitted 'now' plane would mix
+  them. A place/goal ratio well below 1 is the sign of a stored goal.
+- **Lesion hooks.** `state_hook` runs after `agent.step`, so its output feeds the next step. To hit
+  the reward step, lesion at the call whose move arrives (`lesions.arriving`). Pair runs by
+  reseeding torch and the env for each one (`lesions.paired_run`); `item27.context_ablation` is not
+  paired.
 - `scipy.linalg.subspace_angles` returns the largest angle first. Xie's first principal angle is the
   smallest, hence `min()`.
 - Rank geometry must remove place first: with place merely as a regressor, a pure place code made a
@@ -347,26 +480,26 @@ Notes:
 
 ## 10. Open work, roughly in priority order
 
-1. Rank subspaces, follow-ups:
-   - the untrained baseline: the step-0 checkpoint driven with the trained net's own inputs, a fair
-     control for fading memory;
-   - 'now' with earlier-in-leg samples;
-   - the other passing nets.
-2. Commits and pushes need the user's go-ahead each time. The approval of 2026-10-02 covered the two
-   agreed commits.
-3. Resubmit timed-out tasks (§8). When the capacity × backprop pilot finishes, make a gate table
-   against the references and a figure: `plotting` groups rows by H and backprop.
-4. The rest of `DYNAMICS_ANALYSIS_PLAN.md`, which the user paused on 2026-10-02 to do the Xie
-   analysis first:
-   - lag code against the untrained baseline;
-   - belt shift;
+1. **Supervised pilot** (job 3750203).
+   - Monitor it, and resubmit timeouts with `--unfinished` once nothing is running or pending.
+   - Final figures, and a gate table by arm × level × cell × condition.
+   - From DAgger and from level 100, decide whether C4 (ABC/AB) is worth running supervised. It is
+     the user's call.
+2. **Weight and mechanism follow-ups** (`DYNAMICS_ANALYSIS_PLAN.md` §12c, "suggested order now"):
+   - slow points, the weights alone with the gates, and how the reward's drive on the candidate
+     switches the shift (gain modulation);
    - development over the 86 checkpoints;
-   - writing a goal in, holding it, moving it on (5a–5c);
-   - the causal projection test (5f, via `state_hook`);
-   - slow points (5e).
-5. Animations: the decoded-goal layer, `animate.py --decoded`, is refused until the decoders have been
-   validated on real nets. They now have been, once §7.5 is in.
-6. Item 27 (C3, C4) and the specialists (S5, S3, S2) are not trained yet. Neither are the full wave 2
-   (800 + 120 runs), wave 3 (supervised arms) and wave 4 (energy + nonnegativity).
-7. `todo.txt` item 2 (rotations of a training loop allowed but not guaranteed in training) is
+   - the same analyses on the supervised nets, and on C4 once trained.
+3. **Item 27 runs.** AB/ABCD on the 8-node maze, a new condition C5 that is not defined yet, and C3
+   in RL; C4 supervised if the pilot allows.
+4. **Rank-subspace follow-ups.**
+   - The untrained baseline: the step-0 checkpoint driven with the trained net's own inputs, a
+     fair control for fading memory.
+   - The other passing nets.
+5. **The rest of `DYNAMICS_ANALYSIS_PLAN.md`:** lag code against the untrained baseline, belt shift,
+   development over the 86 checkpoints, 5a–5b, the causal projection test (5f) and slow points (5e).
+6. **Not trained yet:** the specialists, the full wave 2, wave 4 (energy + nonnegativity) and the
+   teacher-forced arm.
+7. **Commits and pushes** need the user's go-ahead each time.
+8. `todo.txt` item 2 (rotations of a training loop allowed but not guaranteed in training) is
    deferred by the user.

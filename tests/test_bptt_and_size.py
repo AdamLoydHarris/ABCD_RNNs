@@ -90,3 +90,12 @@ def test_hidden_size_saved_and_loaded(tmp_path):
     train(a, tmp_path)
     agent, args, _ = load_agent(tmp_path, sorted((tmp_path / 'checkpoints').glob('*.pt'))[0])
     assert agent.cell.n_hidden == 268 and args['bptt'] == 64
+
+
+def test_c4_gate_splits_by_period():
+    """C4 in RL as submitted in wave 8 (bptt 64): it trains, and the gate splits by period; C1 does not"""
+    _, history, _ = train(args_for('gru', 1, ['--condition', 'C4', '--bptt', '64']))
+    test = history[-1]['test']
+    assert set(test['by_period']) == {'2', '3'}
+    assert sum(v['n_legs'] for v in test['by_period'].values()) == test['n_legs']
+    assert 'by_period' not in train(args_for('gru', 1))[1][-1]['test']

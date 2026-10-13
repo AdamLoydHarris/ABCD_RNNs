@@ -14,7 +14,7 @@ import pytest
 
 from taskspace_rnns.maze_env import MazeEnv, BeliefOracle
 from taskspace_rnns.tasks import CONDITIONS, make_task_set, sample_tasks
-from taskspace_rnns.evaluate import run_scripted, score_agent
+from taskspace_rnns.evaluate import run_scripted, score_agent, passes
 
 
 class MomentumWalker:
@@ -73,3 +73,15 @@ def test_belief_oracle_passes(condition):
 def test_full_oracle_fails_inference_part():
     scores = held_out_scores(FullOracle(), 'C1', seed=0)
     assert scores['known_shortest'] == 1.0 and not scores['gate']
+
+
+def test_a_mix_of_periods_passes_only_period_by_period():
+    """Decided 2026-10-13: a pooled pass with a failing period fails. Agents carry a gate per period,
+    the passive observers only an accuracy; one period is judged by its gate"""
+    ok, bad = {'gate': True}, {'gate': False}
+    assert passes(ok) and not passes(bad)
+    assert not passes({'gate': True, 'by_period': {'2': bad, '3': ok}})
+    assert passes({'gate': True, 'by_period': {'2': ok, '3': ok}})
+    watcher = {'gate': True, 'by_period': {'2': {'accuracy': 0.796, 'n': 900}, '3': {'accuracy': 0.93, 'n': 1100}}}
+    assert not passes(watcher)                         # stateful_C4_leaky_Lnew_s2: AB 0.796, pooled 0.856
+

@@ -14,8 +14,15 @@ Write the runs file for one wave: one line per SLURM array task, "<module> <args
     wave 4   energy factor: leaky cell with an activity penalty on the RL grid
     wave 5   capacity x backprop pilot: vanilla/leaky at H 230 and 268, all cells with --bptt 64,
              and the matched ungated cells with --bptt 64; C1 level new (use --seeds 2,3)
+    wave 6   supervised pilot: her passive observer (25-step windows), the same observer through
+             whole episodes and DAgger (both --bptt 64) x C1, C2 x gru, lstm, leaky x levels 35,
+             100, 250, new (use --seeds 2,3: 144 runs)
+    wave 7   C4 (ABC/AB, 8-node maze) with the two passive observers x gru, lstm, leaky, all 112
+             training loops (use --seeds 2,3: 12 runs)
+    wave 8   C4 with DAgger at levels 35 and new, and RL at new as the control, x gru, lstm, leaky,
+             all with --bptt 64 (use --seeds 2,3: 18 runs)
 
-Waves 2 and 4 carry --resume, so a timed-out task can simply be resubmitted: it continues from
+Waves 2 and 4-8 carry --resume, so a timed-out task can simply be resubmitted: it continues from
 its last checkpoint, and a finished one exits. --unfinished lists the tasks still to do.
 
 Example:
@@ -60,6 +67,32 @@ def wave_lines(wave, total_steps, seeds=range(10), activity_l2=None, conditions=
         backprop = [base.format(c, s, total_steps) + ' --bptt 64' for c, s in itertools.product(CELLS, seeds)]
         both = [line + ' --bptt 64' for line in capacity]
         return capacity + backprop + both
+    if wave == 6:
+        # supervised pilot (2026-10-12): does dense supervision lower the number of training loops
+        # needed to generalise? With and without the goal index; backprop 64 where it applies
+        sup = ('train_supervised --objective {} --condition {} --cell {} --level {} --seed {} '
+               '--total_steps {:g} --resume')
+        return [sup.format(obj, cond, cell, level, seed, total_steps) + ('' if obj == 'window' else ' --bptt 64')
+                for obj, cond, cell, level, seed in itertools.product(
+                    ('window', 'stateful', 'dagger'), ('C1', 'C2'), ('gru', 'lstm', 'leaky'),
+                    ('35', '100', '250', 'new'), seeds)]
+    if wave == 7:
+        # C4 supervised (2026-10-12): can a passive observer generalise from ABC/AB's 90 + 22 training
+        # loops, where RL cannot?
+        sup = ('train_supervised --objective {} --condition C4 --cell {} --level new --seed {} '
+               '--total_steps {:g} --resume')
+        return [sup.format(obj, cell, seed, total_steps) + ('' if obj == 'window' else ' --bptt 64')
+                for obj, cell, seed in itertools.product(('window', 'stateful'), ('gru', 'lstm', 'leaky'), seeds)]
+    if wave == 8:
+        # C4 with an arm that acts (2026-10-13): DAgger where it may generalise from few loops, and RL,
+        # both with backprop 64 (RL's best chance)
+        sup = ('train_supervised --objective dagger --condition C4 --cell {} --level {} --seed {} '
+               '--total_steps {:g} --resume --bptt 64')
+        dagger = [sup.format(cell, level, seed, total_steps)
+                  for cell, level, seed in itertools.product(('gru', 'lstm', 'leaky'), ('35', 'new'), seeds)]
+        rl_c4 = [rl.format('C4', cell, 'new', seed, total_steps) + ' --bptt 64'
+                 for cell, seed in itertools.product(('gru', 'lstm', 'leaky'), seeds)]
+        return dagger + rl_c4
     if wave == 4:
         return [rl.format(cond, 'leaky', level, seed, total_steps) + f' --activity_l2 {activity_l2:g}'
                 for cond, level, seed in itertools.product(GRID_CONDITIONS, levels, seeds)]

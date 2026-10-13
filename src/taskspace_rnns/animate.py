@@ -19,11 +19,23 @@ frame shows what the network sees at that step, so it never appears to know more
     arrows          the move probabilities it acts on at this step (at nodes)
     value strip     the value readout so far, with ticks at rewards
 
-Decoded goal memory (stage 2) waits until the decoders have been run on real nets
-(DYNAMICS_ANALYSIS_PLAN.md, step 2); asking for it raises an error.
+Decoded goal memory (stage 2) is not drawn; asking for it raises an error.
+
+The rank-subspace animation (--subspaces) shows the final checkpoint, with its subspaces fitted on
+a rollout of the same net, the animated loop left out:
+    left            the episode as above
+    right           one panel per rank (now, next, next+1, next+2): the rank's node map, aligned to
+                    the maze and drawn faintly; the activity projected into the rank's subspace:
+                    this step faint, the mean over the current leg so far bold (reset at each
+                    reward), with the bold point's trail; a ring on the node of the goal now at that
+                    rank, dashed until the goal is found. With place removed (the default), filled
+                    points are activity minus its place mean and open points raw activity; with
+                    --keep_place, the fit and the points are raw activity
 
 Example:
     python animate.py trained_models/rl_C1_gru_Lnew_s0 --loop 0
+    python animate.py trained_models/rl_C1_gru_Lnew_s2 --subspaces data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --loop 39
+    python animate.py trained_models/rl_C1_gru_Lnew_s2 --subspaces data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --loop 39 --keep_place
 """
 # %%
 import argparse, datetime, json
@@ -36,9 +48,11 @@ from matplotlib.animation import FuncAnimation
 from taskspace_rnns.maze_env import MazeEnv, ACTIONS
 from taskspace_rnns.tasks import CONDITIONS, make_task_set
 from taskspace_rnns.rollout import load_agent
-from taskspace_rnns.evaluate import run_episodes
+from taskspace_rnns.evaluate import run_episodes, passes
 from taskspace_rnns.analysis.features import input_place
-from taskspace_rnns.plotting import setup_style, save, CELL_COLORS, GOAL_COLORS, NEUTRAL, task_counts
+from taskspace_rnns.analysis import rank_subspaces as R
+from taskspace_rnns.plotting import (setup_style, CELL_COLORS, GOAL_COLORS, NEUTRAL, RANK_COLORS, RANK_NAMES,
+                                     draw_layout, task_counts)
 from taskspace_rnns.utils import return_paths
 
 TRAIL = 8
@@ -54,7 +68,7 @@ def milestones(run_dir):
     """Ordered list of (label, steps) for the run's milestone checkpoints"""
     steps = checkpoint_steps(run_dir)
     with open(Path(run_dir) / 'history.jsonl') as f:
-        gated = [r['steps'] for r in map(json.loads, f) if r['test']['gate']]
+        gated = [r['steps'] for r in map(json.loads, f) if passes(r['test'])]
     nearest = lambda target: min(steps, key=lambda s: abs(s - target))
 
     gate = gated[0] if gated else nearest(steps[-1] / 2)
@@ -81,7 +95,7 @@ def held_out_goals(maze, periods, loop):
     return row[None], np.array([period])
 
 
-def play(run_dir, step, loop=0, seed=0, n_steps=None):
+def play(run_dir, step, loop=0, seed=0, n_steps=None, record_hidden=False):
     """Record one held-out episode by the checkpoint at `step`. Returns record, maze, args."""
     path = Path(run_dir) / 'checkpoints' / f'step_{step:011d}.pt'
     agent, args, maze = load_agent(run_dir, path)
@@ -91,7 +105,7 @@ def play(run_dir, step, loop=0, seed=0, n_steps=None):
     torch.manual_seed(seed)                                   # same sampling stream each time
     env = MazeEnv(maze, 1, seed=seed)                         # same start node each time
     record = run_episodes(agent, env, goals, periods, n_steps or args['episode_len'],
-                          goal_input_size, record_outputs=True)
+                          goal_input_size, record_outputs=True, record_hidden=record_hidden)
     return record, maze, args
 
 
@@ -139,6 +153,69 @@ def draw_maze(ax, maze):
     ax.axis('off')
 
 
+def behaviour_artists(ax, maze, goals, period, cell):
+    """The maze with goals, target ring, agent and trail, reward flash, move arrows and a counter"""
+    draw_maze(ax, maze)
+    gx, gy = xy(maze, goals[:period])
+    goal_dots = [ax.scatter(gx[k], gy[k], s=110, facecolor='none', edgecolor=GOAL_COLORS[k],
+                            lw=1.2, zorder=2) for k in range(period)]
+    for k in range(period):
+        ax.text(gx[k] + 0.32, gy[k] + 0.32, 'ABCDE'[k], color=GOAL_COLORS[k], fontsize=6)
+    return {'goal_dots': goal_dots,
+            'target_ring': ax.scatter([], [], s=260, facecolor='none', edgecolor=NEUTRAL['agent'], lw=1.5, zorder=3),
+            'trail': ax.plot([], [], color=NEUTRAL['agent'], lw=1, alpha=0.4, zorder=4)[0],
+            'agent': ax.scatter([], [], s=40, color=NEUTRAL['agent'], zorder=5),
+            'flash': ax.scatter([], [], s=500, facecolor='none', edgecolor=GOAL_COLORS[0], lw=2, alpha=0.6, zorder=6),
+            'arrows': [ax.annotate('', xy=(0, 0), xytext=(0, 0), zorder=7,
+                                   arrowprops={'arrowstyle': '->', 'color': CELL_COLORS[cell], 'lw': 1.2})
+                       for _ in range(4)],
+            'counter': ax.text(0, -4.5, '', fontsize=6)}
+
+
+def update_behaviour(art, st, maze, goals, t):
+    for k, dot in enumerate(art['goal_dots']):
+        dot.set_facecolor(GOAL_COLORS[k] if k in st['found'] else 'none')
+    art['target_ring'].set_offsets(np.column_stack(xy(maze, goals[st['target']])))
+    x, y = xy(maze, st['place'])
+    art['agent'].set_offsets([[x[0], y[0]]])
+    art['trail'].set_data(*xy(maze, st['trail']))
+    art['flash'].set_offsets([[x[0], y[0]]] if st['flash'] else np.empty((0, 2)))
+    art['flash'].set_edgecolor(GOAL_COLORS[st['flash_goal']])
+    at_node = st['place'] < maze['n_nodes']
+    for a, (arrow, p) in enumerate(zip(art['arrows'], st['probs'])):
+        dy, dx = -ACTIONS[a][0], ACTIONS[a][1]               # action rows are (row, col) steps
+        arrow.set_visible(bool(at_node and p > 0.05))
+        arrow.xyann = (x[0], y[0])
+        arrow.xy = (x[0] + 0.9 * p * dx, y[0] + 0.9 * p * dy)
+    art['counter'].set_text(f"step {t} · rewards {st['n_rewards']}")
+
+
+def value_strip(vax, record, cell, labels=True):
+    """Axes for the value readout so far, with a tick at each reward; returns the line to update"""
+    values, T = record['value'][:, 0], len(record['reward'])
+    vax.set_xlim(0, T)
+    vax.set_ylim(min(values.min(), 0), max(values.max(), 0.1) * 1.1)
+    for t_r in np.flatnonzero(record['reward'][:, 0]) + 1:
+        vax.axvline(t_r, color=NEUTRAL['maze'], lw=0.4)
+    vax.set_yticks([])
+    vax.set_xticks([0, T])
+    if labels:                                                # one set of labels: panels sit close
+        vax.set_xlabel('step', labelpad=0)
+        vax.set_ylabel('value', labelpad=2)
+    else:
+        vax.set_xticklabels([])
+    return vax.plot([], [], color=CELL_COLORS[cell], lw=0.8)[0]
+
+
+def save_animation(anim, out_path, fps=FPS):
+    """mp4 (ffmpeg) or gif; never overwrites"""
+    out_path = Path(out_path)
+    if out_path.exists():
+        raise FileExistsError(f'{out_path} exists; figures are never overwritten')
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    anim.save(out_path, writer='ffmpeg' if out_path.suffix == '.mp4' else 'pillow', fps=fps, dpi=200)
+
+
 def plot_held_out_animation(run_dir, loop=0, seed=0, decoded=False, out_path=None, n_steps=None):
     """Side-by-side animation of one held-out episode at each milestone. Returns the animation."""
     if decoded:
@@ -157,58 +234,17 @@ def plot_held_out_animation(run_dir, loop=0, seed=0, decoded=False, out_path=Non
                              gridspec_kw={'height_ratios': [4, 1]}, squeeze=False)
     artists = []
     for col, (label, s, record, _, _) in enumerate(plays):
-        ax, vax = axes[0, col], axes[1, col]
-        draw_maze(ax, maze)
+        ax = axes[0, col]
+        art = behaviour_artists(ax, maze, goals, period, args['cell'])
         test = scores.get(s, {})
         ax.set_title(f"{label} · {steps_label(s)}\nknown {test.get('known_shortest', np.nan):.2f}"
                      f" · closure {test.get('closure_shortest', np.nan):.2f}", fontsize=7)
-        gx, gy = xy(maze, goals[:period])
-        goal_dots = [ax.scatter(gx[k], gy[k], s=110, facecolor='none', edgecolor=GOAL_COLORS[k],
-                                lw=1.2, zorder=2) for k in range(period)]
-        for k in range(period):
-            ax.text(gx[k] + 0.32, gy[k] + 0.32, 'ABCDE'[k], color=GOAL_COLORS[k], fontsize=6)
-        target_ring = ax.scatter([], [], s=260, facecolor='none', edgecolor=NEUTRAL['agent'], lw=1.5, zorder=3)
-        trail, = ax.plot([], [], color=NEUTRAL['agent'], lw=1, alpha=0.4, zorder=4)
-        agent = ax.scatter([], [], s=40, color=NEUTRAL['agent'], zorder=5)
-        flash = ax.scatter([], [], s=500, facecolor='none', edgecolor=GOAL_COLORS[0], lw=2, alpha=0.6, zorder=6)
-        arrows = [ax.annotate('', xy=(0, 0), xytext=(0, 0), zorder=7,
-                              arrowprops={'arrowstyle': '->', 'color': CELL_COLORS[args['cell']], 'lw': 1.2})
-                  for _ in range(4)]
-        counter = ax.text(0, -4.5, '', fontsize=6)
-
-        values = record['value'][:, 0]
-        vax.set_xlim(0, T)
-        vax.set_ylim(min(values.min(), 0), max(values.max(), 0.1) * 1.1)
-        for t_r in np.flatnonzero(record['reward'][:, 0]) + 1:
-            vax.axvline(t_r, color=NEUTRAL['maze'], lw=0.4)
-        vline, = vax.plot([], [], color=CELL_COLORS[args['cell']], lw=0.8)
-        vax.set_yticks([])
-        vax.set_xticks([0, T])
-        if col == 0:                                          # one set of labels: panels sit close
-            vax.set_xlabel('step', labelpad=0)
-            vax.set_ylabel('value', labelpad=2)
-        else:
-            vax.set_xticklabels([])
-        artists.append((record, goal_dots, target_ring, trail, agent, flash, arrows, counter, vline))
+        artists.append((record, art, value_strip(axes[1, col], record, args['cell'], labels=col == 0)))
 
     def update(t):
-        for record, goal_dots, target_ring, trail, agent, flash, arrows, counter, vline in artists:
+        for record, art, vline in artists:
             st = frame_state(record, t)
-            for k, dot in enumerate(goal_dots):
-                dot.set_facecolor(GOAL_COLORS[k] if k in st['found'] else 'none')
-            target_ring.set_offsets(np.column_stack(xy(maze, goals[st['target']])))
-            x, y = xy(maze, st['place'])
-            agent.set_offsets([[x[0], y[0]]])
-            trail.set_data(*xy(maze, st['trail']))
-            flash.set_offsets([[x[0], y[0]]] if st['flash'] else np.empty((0, 2)))
-            flash.set_edgecolor(GOAL_COLORS[st['flash_goal']])
-            at_node = st['place'] < maze['n_nodes']
-            for a, (arrow, p) in enumerate(zip(arrows, st['probs'])):
-                dy, dx = -ACTIONS[a][0], ACTIONS[a][1]           # action rows are (row, col) steps
-                arrow.set_visible(bool(at_node and p > 0.05))
-                arrow.xyann = (x[0], y[0])
-                arrow.xy = (x[0] + 0.9 * p * dx, y[0] + 0.9 * p * dy)
-            counter.set_text(f"step {t} · rewards {st['n_rewards']}")
+            update_behaviour(art, st, maze, goals, t)
             vline.set_data(np.arange(len(st['value'])), st['value'])
         return []
 
@@ -219,11 +255,104 @@ def plot_held_out_animation(run_dir, loop=0, seed=0, decoded=False, out_path=Non
     fig.subplots_adjust(left=0.04, right=0.98, top=0.80, bottom=0.12, hspace=0.15, wspace=0.08)
     anim = FuncAnimation(fig, update, frames=T, interval=1000 / FPS)
     if out_path is not None:
-        out_path = Path(out_path)
-        if out_path.exists():
-            raise FileExistsError(f'{out_path} exists; figures are never overwritten')
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        anim.save(out_path, writer='ffmpeg' if out_path.suffix == '.mp4' else 'pillow', fps=FPS, dpi=200)
+        save_animation(anim, out_path)
+    return anim
+
+
+def fit_mask(fit_record, windows, loop_id):
+    """Steps in the given thirds of each leg after lap 1, every episode of the animated loop left out"""
+    in_window = np.any([R.leg_window_mask(fit_record, w) for w in np.atleast_1d(windows)], axis=0)
+    return in_window & (fit_record['loop_id'] != loop_id)[None, :]
+
+
+def leg_running_mean(points, reward):
+    """Each step's mean of points over its leg so far; a leg starts on the step after a reward"""
+    leg = np.cumsum(reward) - reward
+    out = np.empty_like(points)
+    for g in np.unique(leg):
+        steps = np.flatnonzero(leg == g)
+        out[steps] = np.cumsum(points[steps], axis=0) / np.arange(1, len(steps) + 1)[:, None, None]
+    return out
+
+
+def plot_rank_subspace_animation(run_dir, fit_record, loop=0, seed=0, window='mid', keep_place=False,
+                                 out_path=None, n_steps=None, fps=5):
+    """
+    One held-out episode by the run's final checkpoint, its own policy: behaviour (left) beside the
+    activity at every step projected into each goal-rank subspace (right). Subspaces and node maps
+    come from fit_record, a rollout of the same net: the given third of each leg, place removed (or
+    kept), with every episode of this loop left out. The place means removed before projecting come
+    from all thirds of the leg, since every step is shown. Returns the animation.
+    """
+    setup_style()
+    record, maze, args = play(run_dir, checkpoint_steps(run_dir)[-1], loop, seed, n_steps, record_hidden=True)
+    goals, period, T = record['goals'][0], int(record['periods'][0]), len(record['reward'])
+    loop_id = f'P{period}_{loop}'
+    mask = fit_mask(fit_record, window, loop_id)
+    fit = R.fit_projection(fit_record, maze, mask, place_mask=fit_mask(fit_record, list(R.WINDOWS), loop_id),
+                           remove_place=not keep_place)
+    proj = R.project(fit, record['h'][:, 0], input_place(record)[:, 0])
+    kinds = ['raw'] if keep_place else ['removed', 'raw']         # filled, then open
+    means = {name: leg_running_mean(proj[name], record['reward'][:, 0]) for name in kinds}
+    P = len(fit['ranks'])
+
+    fig, ax = plt.subplot_mosaic([['maze', 'r0', 'r1'], ['maze', 'r0', 'r1'], ['maze', 'r2', 'r3'],
+                                  ['value', 'r2', 'r3']], figsize=(9.6, 6.6))
+    art = behaviour_artists(ax['maze'], maze, goals, period, args['cell'])
+    vline = value_strip(ax['value'], record, args['cell'])
+    panels = []
+    for k in range(P):
+        rax = ax[f'r{k}']
+        draw_layout(rax, fit['ranks'][k]['map'], maze, RANK_COLORS[k], alpha=0.35)
+        rax.axis('off')
+        rax.set_xlim(-2, 6)
+        rax.set_ylim(-6, 2)
+        filled, hollow = {'color': RANK_COLORS[k]}, {'facecolor': 'none', 'edgecolor': RANK_COLORS[k]}
+        pan = {'ax': rax,
+               'ring': rax.scatter([], [], s=300, facecolor='none', edgecolor=NEUTRAL['agent'], lw=1.2, zorder=3),
+               'letter': rax.text(0, 0, '', fontsize=8, zorder=3),
+               'trail': rax.plot([], [], color=RANK_COLORS[k], lw=1, alpha=0.6, zorder=5)[0]}
+        for name, style in zip(kinds, (filled, hollow)):
+            pan[f'step_{name}'] = rax.scatter([], [], s=18, lw=0.8, alpha=0.4, zorder=4, **style)
+            pan[name] = rax.scatter([], [], s=55, lw=1.5 if style is hollow else 0.5, zorder=6,
+                                    **(style if style is hollow else dict(style, edgecolor=NEUTRAL['agent'])))
+        panels.append(pan)
+
+    def update(t):
+        st = frame_state(record, t)
+        update_behaviour(art, st, maze, goals, t)
+        vline.set_data(np.arange(len(st['value'])), st['value'])
+        for k, pan in enumerate(panels):
+            g = (st['target'] + k) % period                   # the goal k ahead of the current target
+            node = goals[g]
+            pos = fit['ranks'][k]['map'][node]
+            pan['ring'].set_offsets([pos])
+            pan['ring'].set_linestyle('-' if g in st['found'] else '--')
+            pan['letter'].set_position(pos + 0.4)
+            pan['letter'].set_text('ABCDE'[g])
+            pan['letter'].set_color(GOAL_COLORS[g])
+            for name in kinds:
+                pan[f'step_{name}'].set_offsets([proj[name][t, k]])
+                pan[name].set_offsets([means[name][t, k]])
+            pan['trail'].set_data(*means[kinds[0]][max(0, t - TRAIL + 1):t + 1, k].T)
+            pan['ax'].set_title(f'goal {RANK_NAMES[k]}: {"ABCDE"[g]}', color=RANK_COLORS[k])
+        return []
+
+    n_train, n_test = task_counts(args)[period]
+    n_fit_loops = len(np.unique(fit_record['loop_id'][mask.any(0)]))
+    loop_nodes = '→'.join(str(n) for n in make_task_set(maze, (period,))[period]['test'][loop])
+    points = ('points = raw activity' if keep_place else
+              'filled = activity minus its place mean · open = raw activity')
+    fig.text(0.02, 0.995, f"{Path(run_dir).name}, final · held-out loop {loop} of {n_test} ({loop_nodes}), never "
+             f"trained in any rotation · its own policy · {fps} steps/s\nsubspaces: {window} third of each leg, "
+             f"place {'kept' if keep_place else 'removed'}, fitted on the other {n_fit_loops} held-out loops "
+             f"({fit['n_samples']:,} steps)\n{points} · bold = mean over this leg so far (reset at each reward) · "
+             f"faint = this step\nring = node of the goal at that rank (dashed until found)",
+             va='top', ha='left', fontsize=7)
+    fig.subplots_adjust(left=0.02, right=0.99, top=0.84, bottom=0.06, hspace=0.35, wspace=0.08)
+    anim = FuncAnimation(fig, update, frames=T, interval=1000 / fps)
+    if out_path is not None:
+        save_animation(anim, out_path, fps)
     return anim
 
 
@@ -233,6 +362,11 @@ def parse_args():
     parser.add_argument('--loop', type=int, default=0, help='index of the held-out loop')
     parser.add_argument('--seed', type=int, default=0, help='start node and sampling seed')
     parser.add_argument('--decoded', action='store_true', help='stage 2: decoded goal memory')
+    parser.add_argument('--subspaces', default=None, help='rollout npz of the same net: animate the final '
+                        'checkpoint with its activity in the goal-rank subspaces fitted on it')
+    parser.add_argument('--window', default='mid', choices=list(R.WINDOWS), help='third of each leg fitted')
+    parser.add_argument('--fps', type=int, default=5, help='steps per second of the rank-subspace animation')
+    parser.add_argument('--keep_place', action='store_true', help='rank-subspace animation without removing place')
     parser.add_argument('--out', default=None, help='default: figures/animations/<date>_<run>_loop<k>.mp4')
     return parser.parse_args()
 
@@ -242,7 +376,16 @@ if __name__ == '__main__':
 
     args = parse_args()
     run = Path(args.run_dir).name
-    out = args.out or (return_paths()['figures'] / 'animations' /
-                       f'{datetime.date.today()}_{run}_loop{args.loop}.mp4')
-    plot_held_out_animation(args.run_dir, args.loop, args.seed, args.decoded, out)
+    if args.subspaces:
+        stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M')
+        handling = 'place_kept' if args.keep_place else 'place_removed'
+        out = args.out or (return_paths()['figures'] / 'animations' /
+                           f'{stamp}_{run}_loop{args.loop}_rank_subspaces_{args.window}_{handling}.mp4')
+        fit_record = dict(np.load(args.subspaces, allow_pickle=True))
+        plot_rank_subspace_animation(args.run_dir, fit_record, args.loop, args.seed, args.window, args.keep_place,
+                                     out, fps=args.fps)
+    else:
+        out = args.out or (return_paths()['figures'] / 'animations' /
+                           f'{datetime.date.today()}_{run}_loop{args.loop}.mp4')
+        plot_held_out_animation(args.run_dir, args.loop, args.seed, args.decoded, out)
     print(f'Saved {out}')

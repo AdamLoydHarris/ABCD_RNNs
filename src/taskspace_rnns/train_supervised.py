@@ -17,11 +17,17 @@ Supervised arms, trained on the same loops and cells as the RL agents.
 Inputs: place + reward (hers) for teacher/window/stateful; the RL input (+ previous action)
 for dagger. The goal-index one-hot is added in C2. total_steps counts network steps.
 
+Checkpoints, tests and resume work as in train_a2c (step 0, early points, then every
+eval_every). With --bptt > --rollout_len (teacher, stateful, dagger), updates still come every
+rollout, but each reruns the last bptt steps from a stored state, as in train_a2c: the leaky cell
+replays the noise it drew, and older chunks rerun with weights one update newer.
+
 Example:
     python train_supervised.py --objective teacher --condition C1 --cell lstm --seed 0
 """
 # %%
 import argparse, json, time
+from collections import deque
 from pathlib import Path
 import numpy as np
 import torch
@@ -30,12 +36,13 @@ import torch.nn.functional as nnf
 from taskspace_rnns.maze_env import build_maze, MazeEnv, BeliefOracle
 from taskspace_rnns.tasks import CONDITIONS, make_task_set, sample_tasks
 from taskspace_rnns.agents import build_agent, input_size, make_input
-from taskspace_rnns.train_a2c import save_checkpoint
+from taskspace_rnns.train_a2c import (save_checkpoint, eval_schedule, next_point, rng_states, restore_rngs,
+                                     latest_checkpoint, load_history_rows)
+from taskspace_rnns.evaluate import GATE_ACCURACY
 from taskspace_rnns.utils import return_paths
 
 HEAD = {'teacher': 'action', 'window': 'next_reward', 'stateful': 'next_reward', 'dagger': 'action'}
 WINDOW = 25
-GATE_ACCURACY = 0.8
 
 
 def optimal_actions(env):
@@ -90,6 +97,27 @@ def run_sequence(agent, x, state):
     return {k: torch.stack([o[k] for o in outs]) for k in outs[0]}, torch.stack(hs), state
 
 
+def run_window(agent, x, window):
+    """
+    Run the window's chunks (oldest first) with gradients from the oldest chunk's stored start
+    state. Chunks run before replay the training noise they drew (leaky cell); the newest chunk
+    records its own. Returns the newest chunk's outputs, its activity and the state after it.
+    """
+    noisy = hasattr(agent.cell, 'recording')
+    state = window[0]['start']
+    for c in list(window)[:-1]:
+        if noisy:
+            agent.cell.replay = list(c['noise'])
+        state = run_sequence(agent, x[c['slice']], state)[2]
+    newest = window[-1]
+    if noisy:
+        agent.cell.replay, agent.cell.recording = [], []
+    out, H, state = run_sequence(agent, x[newest['slice']], state)
+    if noisy:
+        newest['noise'], agent.cell.recording = agent.cell.recording, None
+    return out, H, state
+
+
 def train_step(agent, optimiser, loss, args, H=None):
     if args.activity_l2 and H is not None:
         loss = loss + args.activity_l2 * (H ** 2).mean()
@@ -100,15 +128,21 @@ def train_step(agent, optimiser, loss, args, H=None):
 
 
 # ── one episode batch of training per objective ──────────────────────────────
-def train_watching(agent, optimiser, env, goals, periods, args, goal_input_size):
-    """teacher and stateful: whole episodes, truncated backprop every rollout_len steps"""
+def train_watching(agent, optimiser, env, goals, periods, args, goal_input_size, windowed=False):
+    """teacher and stateful: whole episodes, an update every rollout_len steps; truncated backprop,
+    or with windowed=True a rerun of the last bptt steps from a stored state"""
     maze = env.maze
     ep = watch_oracle(env, goals, periods, args.episode_len)
     x = watch_inputs(maze, ep, goal_input_size)
     state = agent.init_state(env.n_envs)
+    window = deque(maxlen=args.bptt // args.rollout_len)          # this episode's chunks
     for start in range(0, args.episode_len, args.rollout_len):
         sl = slice(start, start + args.rollout_len)
-        out, H, state = run_sequence(agent, x[sl], state)
+        if windowed:
+            window.append({'start': state.detach(), 'slice': sl, 'noise': []})
+            out, H, state = run_window(agent, x, window)
+        else:
+            out, H, state = run_sequence(agent, x[sl], state)
         if args.objective == 'teacher':
             nodes = torch.as_tensor(ep['at_node'][sl])
             loss = set_loss(out['action'], torch.as_tensor(ep['optimal'][sl]))[nodes].mean()
@@ -135,15 +169,61 @@ def train_window(agent, optimiser, env, goals, periods, args, goal_input_size, r
     return WINDOW * env.n_envs * (args.episode_len // WINDOW)
 
 
-def train_dagger(agent, optimiser, env, goals, periods, args, goal_input_size):
-    """dagger: the agent acts; the belief oracle labels every node step"""
+def act_dagger_chunk(agent, env, teacher, state, place, reward, action, goal_input_size, args):
+    """Act one rollout without gradients, keeping what a rerun needs: start state, inputs, teacher
+    labels, node mask and (leaky cell) the training noise drawn. Same order of draws as the plain loop."""
+    chunk = {'start': state.detach(), 'x': [], 'label': [], 'nodes': []}
+    noisy = hasattr(agent.cell, 'recording')
+    if noisy:
+        agent.cell.recording = []
+    with torch.no_grad():
+        for t in range(args.rollout_len):
+            x = make_input(env.maze, place, reward, action, env.goal_idx, goal_input_size)
+            out, h, state = agent.step(x, state)
+            chunk['label'].append(torch.as_tensor(teacher.actions(env)))
+            chunk['nodes'].append(torch.as_tensor(env.at_node()))
+            chosen = torch.distributions.Categorical(logits=out['action']).sample()
+            place, reward, action = env.step(chosen.numpy())
+            teacher.update(env, reward)
+            chunk['x'].append(x)
+    if noisy:
+        chunk['noise'], agent.cell.recording = agent.cell.recording, None
+    return chunk, state, place, reward, action
+
+
+def dagger_window_loss(agent, chunks):
+    """Rerun the window with gradients, replaying all noise; the loss on the newest chunk, as in the
+    plain loop (cross-entropy at node steps)"""
+    if hasattr(agent.cell, 'replay'):
+        agent.cell.replay = [n for c in chunks for n in c['noise']]
+    state = chunks[0]['start']
+    for c in chunks[:-1]:
+        for x in c['x']:
+            state = agent.step(x, state)[2]
+    losses = []
+    for x, label, nodes in zip(chunks[-1]['x'], chunks[-1]['label'], chunks[-1]['nodes']):
+        out, h, state = agent.step(x, state)
+        losses.append((nnf.cross_entropy(out['action'], label, reduction='none'), nodes))
+    return torch.cat([l[n] for l, n in losses]).mean()
+
+
+def train_dagger(agent, optimiser, env, goals, periods, args, goal_input_size, windowed=False):
+    """dagger: the agent acts; the belief oracle labels every node step. With windowed=True each
+    rollout is acted without gradients and the last bptt steps are rerun with them."""
     maze = env.maze
     teacher = BeliefOracle(CONDITIONS[args.condition]['periods'])
     place = env.reset(goals, periods)
     teacher.reset(env)
     state = agent.init_state(env.n_envs)
     reward, action = np.zeros(env.n_envs), -np.ones(env.n_envs, dtype=int)
+    window = deque(maxlen=args.bptt // args.rollout_len)
     for start in range(0, args.episode_len, args.rollout_len):
+        if windowed:
+            chunk, state, place, reward, action = act_dagger_chunk(agent, env, teacher, state, place, reward,
+                                                                   action, goal_input_size, args)
+            window.append(chunk)
+            train_step(agent, optimiser, dagger_window_loss(agent, list(window)), args)
+            continue
         losses = []
         for t in range(args.rollout_len):
             x = make_input(maze, place, reward, action, env.goal_idx, goal_input_size)
@@ -204,7 +284,14 @@ def score_watching(agent, env, task_set, split, args, goal_input_size):
             when[:WINDOW - 1] = False                  # no full window yet
         correct = logits.argmax(-1).numpy() == ep['next_goal']
     acc = float(correct[when].mean()) if when.any() else np.nan
-    return {'accuracy': acc, 'n': int(when.sum()), 'gate': bool(acc >= GATE_ACCURACY)}
+    score = {'accuracy': acc, 'n': int(when.sum()), 'gate': bool(acc >= GATE_ACCURACY)}
+    if len(CONDITIONS[args.condition]['periods']) > 1:            # mixed periods (C3, C4): each one too
+        score['by_period'] = {}
+        for P in CONDITIONS[args.condition]['periods']:
+            sel = when & (periods == P)[None, :]
+            score['by_period'][str(P)] = {'accuracy': float(correct[sel].mean()) if sel.any() else np.nan,
+                                          'n': int(sel.sum())}
+    return score
 
 
 def score_dagger(agent, env, task_set, split, args, goal_input_size):
@@ -216,7 +303,10 @@ def score_dagger(agent, env, task_set, split, args, goal_input_size):
 
 
 # ── main loop ─────────────────────────────────────────────────────────────────
-def train(args, out_dir=None):
+def train(args, out_dir=None, force_window=False):
+    """Returns agent and history. With out_dir, every evaluation also writes checkpoints/step_<n>.pt
+    and appends a line to history.jsonl. With args.resume, training continues from the latest
+    checkpoint in out_dir. force_window runs the windowed path at bptt == rollout_len (tests only)."""
     torch.manual_seed(args.seed)
     torch.set_num_threads(args.threads)
     rng = np.random.default_rng(args.seed)
@@ -227,39 +317,66 @@ def train(args, out_dir=None):
     goal_input_size = max(cond['periods']) if cond['goal_input'] else 0
     n_in = input_size(maze, goal_input_size, prev_action=args.objective == 'dagger')
     agent = build_agent(args.cell, n_in, HEAD[args.objective])
+    if args.bptt % args.rollout_len:
+        raise ValueError('bptt must be a multiple of rollout_len')
+    if args.objective == 'window' and args.bptt != args.rollout_len:
+        raise ValueError('the window arm trains on fixed 25-step windows; --bptt does not apply')
+    windowed = force_window or args.bptt > args.rollout_len
     optimiser = torch.optim.Adam(agent.parameters(), lr=args.lr)
     env = MazeEnv(maze, args.n_envs, seed=args.seed)
     eval_env = MazeEnv(maze, args.n_eval, seed=args.seed + 10_000)
     score = score_dagger if args.objective == 'dagger' else score_watching
 
-    history, steps, next_eval, t_start = [], 0, 0, time.time()
+    schedule = eval_schedule(args.total_steps, args.eval_every, args.early_evals)
+    history, steps, minutes_before = [], 0, 0.0
+    latest = latest_checkpoint(out_dir) if args.resume and out_dir is not None else None
+    if latest is not None:
+        agent.load_state_dict(latest['state_dict'])
+        optimiser.load_state_dict(latest['optimiser'])
+        steps, minutes_before = latest['steps'], latest['minutes']
+        restore_rngs(latest['rngs'], rng, env, eval_env)
+        history = load_history_rows(out_dir, up_to_steps=steps)
+        print(f'resumed from {steps:,} steps')
+    t_start = time.time()
+
+    def evaluate_here():
+        """Score training and held-out loops; with out_dir, checkpoint and log the row"""
+        row = {'steps': steps, 'minutes': minutes_before + (time.time() - t_start) / 60,
+               'train': score(agent, eval_env, task_set, 'train', args, goal_input_size),
+               'test': score(agent, eval_env, task_set, 'test', args, goal_input_size)}
+        history.append(row)
+        if out_dir is not None:
+            save_checkpoint(agent, args, out_dir / 'checkpoints' / f'step_{steps:011d}.pt',
+                            {'optimiser': optimiser.state_dict(), 'steps': steps,
+                             'minutes': row['minutes'], 'rngs': rng_states(rng, env, eval_env)})
+            with open(out_dir / 'history.jsonl', 'a') as f:
+                f.write(json.dumps(row) + '\n')
+        print(f"{steps:>11,} steps {row['minutes']:6.1f} min | train {row['train']} | "
+              f"held-out {row['test']}", flush=True)
+
+    if steps == 0:
+        evaluate_here()                     # the untrained weights: the untrained baseline
+    next_eval = next_point(schedule, steps)
+
     while steps < args.total_steps:
         agent.train()
         goals, periods = sample_tasks(task_set, 'train', args.n_envs, maze, rng)
         if args.objective in ('teacher', 'stateful'):
-            steps += train_watching(agent, optimiser, env, goals, periods, args, goal_input_size)
+            steps += train_watching(agent, optimiser, env, goals, periods, args, goal_input_size, windowed)
         elif args.objective == 'window':
             steps += train_window(agent, optimiser, env, goals, periods, args, goal_input_size, rng)
         else:
-            steps += train_dagger(agent, optimiser, env, goals, periods, args, goal_input_size)
+            steps += train_dagger(agent, optimiser, env, goals, periods, args, goal_input_size, windowed)
 
         if steps >= next_eval:
-            row = {'steps': steps, 'minutes': (time.time() - t_start) / 60,
-                   'train': score(agent, eval_env, task_set, 'train', args, goal_input_size),
-                   'test': score(agent, eval_env, task_set, 'test', args, goal_input_size)}
-            history.append(row)
-            if out_dir is not None:
-                save_checkpoint(agent, args, out_dir / 'checkpoints' / f'step_{steps:011d}.pt')
-                with open(out_dir / 'history.jsonl', 'a') as f:
-                    f.write(json.dumps(row) + '\n')
-            print(f"{steps:>11,} steps {row['minutes']:6.1f} min | train {row['train']} | "
-                  f"held-out {row['test']}", flush=True)
-            next_eval += args.eval_every
+            evaluate_here()
+            next_eval = next_point(schedule, steps)
     return agent, history
 
 
 def run_id(args):
     rid = f'{args.objective}_{args.condition}_{args.cell}_L{args.level}_s{args.seed}'
+    rid += f'_bptt{args.bptt}' if args.bptt != args.rollout_len else ''
     return rid + (f'_l2-{args.activity_l2:g}' if args.activity_l2 else '')
 
 
@@ -274,14 +391,23 @@ def parse_args(argv=None):
     parser.add_argument('--n_envs', type=int, default=32)
     parser.add_argument('--episode_len', type=int, default=320)
     parser.add_argument('--rollout_len', type=int, default=32)
+    parser.add_argument('--bptt', type=int, default=None,
+                        help='backprop window in steps, a multiple of rollout_len (default: rollout_len)')
     parser.add_argument('--lr', type=float, default=3e-4)
     parser.add_argument('--grad_clip', type=float, default=0.5)
     parser.add_argument('--activity_l2', type=float, default=0.0)
     parser.add_argument('--eval_every', type=float, default=5e6)
+    parser.add_argument('--early_evals', type=lambda x: [float(v) for v in x.split(',') if v],
+                        default=[1e5, 2e5, 5e5, 1e6, 2e6],
+                        help="extra early checkpoints, comma list; '' for none")
     parser.add_argument('--n_eval', type=int, default=256)
     parser.add_argument('--threads', type=int, default=2)
     parser.add_argument('--out_dir', default=None)
-    return parser.parse_args(argv)
+    parser.add_argument('--resume', action='store_true',
+                        help='continue from the latest checkpoint in out_dir; a finished run exits')
+    args = parser.parse_args(argv)
+    args.bptt = args.bptt or args.rollout_len
+    return args
 
 
 # %%
@@ -289,9 +415,12 @@ if __name__ == '__main__':
 
     args = parse_args()
     out_dir = return_paths()['trained_models'] / run_id(args) if args.out_dir is None else Path(args.out_dir)
-    if out_dir.exists():
-        raise FileExistsError(f'{out_dir} exists; runs are never overwritten')
-    out_dir.mkdir(parents=True)
+    if out_dir.exists() and not args.resume:
+        raise FileExistsError(f'{out_dir} exists; runs are never overwritten (use --resume)')
+    if (out_dir / 'model.pt').exists():
+        print(f'{out_dir} is finished; nothing to do')
+        raise SystemExit(0)
+    out_dir.mkdir(parents=True, exist_ok=True)
     agent, history = train(args, out_dir)
     save_checkpoint(agent, args, out_dir / 'model.pt')
     with open(out_dir / 'history.json', 'w') as f:

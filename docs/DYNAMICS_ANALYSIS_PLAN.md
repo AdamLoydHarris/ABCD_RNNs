@@ -92,6 +92,8 @@ the moment that goal is first found.
 **5c. Moving it on at a reward.** Fit the linear map from the state just before a reward to just after.
 - Measure how much of the change is the rank shift: rank k's content moving to rank k−1.
 - How much is anything else, such as a reset or the reward input itself.
+- **Built and run (2026-10-12)** as part of §12: the model-free transitions and the Jacobian blocks,
+  in the goal-rank basis.
 
 **5d. Geometry of a lap.** Low-dimensional trajectories of the population over a lap.
 - Is there one loop-phase cycle shared by all loops, with the goal contents riding on it, or a
@@ -166,3 +168,174 @@ This separates "cannot learn it" from "learned something else".
 3. **Development:** all 61 checkpoints, or every 4th (16) to save time?
 4. **Slow points (5e):** in scope now, or after the causal tests?
 5. **Policies:** run everything on both, or clean only for a subset as a check?
+
+## 12. Weights and connectivity (2026-10-12)
+
+**The questions** (user, 2026-10-12):
+- Is the abstract task structure baked into the connections themselves? What do they look like?
+- Are there neurons that gate between task structures? This matters most for item 27, where one
+  network must serve two loop lengths.
+- What other questions can we ask of the weight matrix?
+
+**The principle.** The weights are read in a functional basis, the goal-rank planes found in the
+activity.
+- The trained GRUs carry the code spread across units (§4, and the rotation null below), so their
+  raw weight matrices look unstructured.
+- In the rank basis they become 2 × 2 blocks with a meaning: what each plane does to each other
+  plane in one step.
+
+Methods: `methods/09_connectivity.md`. Results: `RNN_LOG.md`, 2026-10-12.
+
+### 12a. Built and run: C1 GRU s2 and C2 GRU s3
+
+| question | analysis | answer so far |
+|---|---|---|
+| Do the connections hold each goal between rewards? | Jacobian blocks on hold steps; model-free transitions | the content persists (model-free diagonal 1.17–1.31). Perturbations of next..next+2 decay (singular values 0.62–0.91); 'now' is close to neutral (0.94–1.00) |
+| Do they move the belt on at a reward? | Jacobian blocks on reward steps; map test of each shift block | next → now is a full, map-preserving transfer (1.13, 0.97; exact 1.41). Further down weaker (0.37–0.58), still map-preserving |
+| How is next+2 refilled? | the wrap block against the place write | not through the connections (wrap 0.04, 0.07). From the input: in C1 the place writes a maze map into next+2 at a reward |
+| What does the place input write? | input sweep; place-input weights as maps | its largest map goes into 'now'. The candidate's place weights are themselves a maze map (disparity 0.015, 0.021) |
+| Which gate does the switching? | GRU terms; gates by plane | the reward input's weight on the update gate is most negative for the 'now' plane (−1.57, −1.44), whose z falls from 0.47–0.53 to 0.31–0.32. The candidate carries the shift |
+| Does a plane hold where the goal is, or the way to it? | goal-vs-place regression | 'now' holds the vector from the agent to the goal: ratios 0.91 and 1.00, cosines 0.98 and 1.00 |
+| Is the conveyor wired unit to unit? | rank tuning and shift motif against rotations of the unit basis | rank tuning slightly unit-aligned (0.48, 0.51 against 0.42–0.45); no unit-level shift motif |
+
+### 12b. Ideas (1, 4, 5 and 7 built on 2026-10-12: §12c)
+
+**Is the structure in the weights, or in the operating point?**
+1. **Learning-induced change.** $\Delta W = W_\text{final} - W_\text{step 0}$, for each recurrent and
+   input matrix; the step-0 checkpoint makes this free.
+   - Is $\Delta W$ low-rank? Are its row and column spaces aligned with the rank planes?
+   - How much of each shift block is in $\Delta W$, and how much in the random initial weights?
+2. **Weights alone.** $W_{hn}$, $W_{hz}$ and $W_{hr}$ projected into the rank blocks, without the
+   state-dependent gains $(1-z)$, $r$ and $1-n^2$. How much of the Jacobian's structure is in the
+   weights, and how much in where the gates and the tanh sit?
+3. **Development.** The blocks, gates by plane and goal-vs-place on all 86 checkpoints.
+   - Does the shift block appear with the closure advantage (60–350M steps)?
+   - Does 'now' become a vector to the goal before or after it?
+
+**How is the vector to the goal kept?**
+4. **Path integration, or recomputation?** As the agent moves, goal − place changes by the
+   displacement. Either:
+   - the previous-move input writes a fixed displacement into 'now', which is path integration;
+   - or the candidate recomputes goal − place from a stored goal and the current place.
+
+   Test: an input sweep over the previous move (4 directions) in the 'now' plane. Displacement
+   vectors, the same at every place, mean integration.
+5. **Readout.** If 'now' is the way to the goal, the policy can read its move straight from it.
+   - Test: project the policy head onto the planes.
+   - Predictions: the policy depends on 'now' and not on next..next+2; the value head reads the
+     distance, $\lVert$'now'$\rVert$.
+   - Cheap, and it ties representation to behaviour.
+
+**What kind of memory?**
+6. **Stored states, or a neutral plane?** Between rewards, perturbations of next..next+2 decay
+   while their content persists. That is what 9 stored states per plane would do. 'now' is close to
+   neutral, as a quantity updated with every move must be.
+   - Test: slow points (§5e) with the input held fixed. Count them, and linearise around them.
+7. **Lesions** (the causal test, §5f, done in the weights). Prediction for both lesions: the
+   closure leg fails while first-lap search survives.
+   - Remove the next → now shift: project it out of the reward-step dynamics.
+   - Or flatten the 'now' plane's gate: set the reward column of $W_{iz}$ to its mean over units.
+
+**Structure and symmetry.**
+8. **Maze symmetry.** The maze has 8 symmetries, the rotations and reflections of the 3 × 3 grid.
+   - Do the input embedding and the blocks commute with them? That is, is there one linear map per
+     symmetry in each plane, consistent across ranks?
+   - An equivariant network would generalise to new loops by construction.
+9. **Across nets, in the rank basis.** Are the blocks the same across seeds, across cells (GRU
+   against the passing leaky net) and across conditions? Similar blocks with different raw weights
+   would mean a common algorithm.
+10. **A minimal model.** About 10 dimensions: 4 planes × 2, a reward-gated shift, and a place write
+    and subtraction for 'now'.
+    - Fit it to the GRU's rank coordinates.
+    - Test: does it solve the held-out loops when it acts?
+
+**Gating between task structures (item 27, once C3 and C5 are trained).**
+11. **A period axis.** With no period input, the period must be inferred in lap 1 and then held.
+    - Is there a direction in the activity that encodes it?
+    - Does it move the refill point, so that next+2 is refilled at rank P−1 for P = 4 and P = 5?
+    - Does ABCDE use 5 planes and ABCD 4 of the same ones (one conveyor with a flexible length), or
+      a separate set (modules)?
+12. **Gating units.** Here the reward column of $W_{iz}$ targets one plane.
+    - In C3, are there units whose $z$ or $r$ depends on the period, and which planes do they gate?
+    - Ablate them: does performance drop for one period only?
+13. **Gain modulation without gates.** The leaky cell has no gates, so any switching must come from
+    the input moving units across the relu threshold. Compare the passing leaky net (H 230,
+    backprop 64) with the GRUs: the same blocks by another mechanism?
+14. **Period-dependent Jacobians.** The reward-step blocks for each period.
+    - Is the shift the same, with only the refill different?
+    - Is $J_\text{ABCDE} - J_\text{ABCD}$, in the rank basis, low-rank and aligned with the
+      period axis?
+
+**More of the weight matrix.**
+15. **Spectrum and non-normality.** The eigenvalues of $W_{hn}$ and of the mean Jacobians.
+    - Is there a cluster near 1 whose eigenvectors lie in the planes?
+    - Does a Schur decomposition show the shift as a feedforward chain between planes, as a
+      conveyor would be (non-normal), rather than as rotations within a plane?
+16. **The supervised nets.** The same analyses on the passive observers and DAgger nets of the
+    pilot.
+    - Does an observer that only predicts the next reward also hold a vector to the goal? It never
+      has to move.
+
+**Suggested order** (as of 2026-10-12 morning).
+1. Cheap, on the two GRUs: 5 (readout), 4 (path integration), 1 (ΔW) and 2 (weights alone).
+2. Causal: 7 (lesions).
+3. Then 6 (slow points), 3 (development), and 9 on the passing leaky net and the supervised pilot.
+4. Item 27 (11–14) once C3 and C5 are trained.
+
+### 12c. Built and run, 2026-10-12 afternoon: items 1, 4, 5 and 7
+
+Methods: `methods/10_mechanism.md`. Results: `RNN_LOG.md`, 2026-10-12 (afternoon). Nets: the two
+GRUs and the passing leaky net.
+
+| item | answer so far |
+|---|---|
+| 5, readout | The policy reads its move from the vector in 'now': ablating 'now' moves the policy far (KL 1.4–9.8) and others barely; each move's preferred direction in 'now' is its own (cosine 0.97–1.00). The value reads mostly next+1 and next+2 |
+| 4, how 'now' is kept | Carried in the state (0.94–0.99), not recomputed from a stored goal. A real step moves the GRUs' vector by 0.74 and 1.01 of the step, through the current place (about −0.5) and the last move (about −0.3); the previous place held in the state adds little. The leaky net leans on a difference of places |
+| 1, ΔW | About 5× the initial weights; lower-rank than random (participation ratio 13–25 against 63–115); concentrated on the planes (candidate: 3× chance per side, about 20× on both); the next → now block is written by learning (4.3–5.6 against 0.07–0.18) |
+| 7, lesions | In the GRUs a plane wiped at one reward breaks the predicted later leg most (the diagonal), and wiping 'next' at every reward removes inference. The reward acts through the candidate: flattening its reward weights removes inference, flattening the update gate's barely matters |
+
+**Vector or move?** (user, 2026-10-12 late afternoon; `now_vector.vector_or_action`). 'now' is a
+vector to the goal and not a code for the next move. On north-then-east legs it points north-east and
+then east (56°, 32–36°, 5–6°, against 45°, 27°, 0° for a vector and 90°, 90°, 0° for a move), and its
+length follows the remaining distance. It leans a little towards the move (unique R² 0.03–0.06
+against 0.21–0.30 for the offset), and saturates for goals 2 nodes away.
+
+**Steering** (user, 2026-10-12 evening; `analysis/steering.py`).
+- Writing a target into 'now' sends the agent there (closed loop 0.68–0.71, intact 0.05–0.07), and
+  one write is almost as good as rewriting every step: the network carries the vector itself.
+- The written-over goal is lost: afterwards the agent has to search for it.
+- A location written into 'next' is where the agent goes after the next reward (0.52–0.58).
+
+**Is the goal only in 'now'? Why does it saturate?** (user, 2026-10-12 evening; `goal_information`,
+`after_write`)
+- The vector is the only independent store of the current goal. Other activity carries it (0.58–0.62
+  decoded, against 0.33 by exclusion), but slaved to 'now': one step after a write it lets go of
+  the real goal.
+- Distance is the code's least separable dimension (radial d′ 0.7–1.0, against 1.8–2.0 between
+  directions), and the policy pays nothing for it. So the saturation fits a direction-first code,
+  not "just enough to tell goals apart".
+
+**Does the objective decide the code?** (user, 2026-10-13; `objective.py`). Yes.
+- Nets that output moves hold 'now' as a vector: RL fully, DAgger mostly.
+- The passive observers, which output the next reward's location, hold the goal's location, as a
+  near one-hot: 0.31–0.40 of the code in 2 dimensions, against 0.74–0.94 for the agents.
+- Next: are the observers' 'next' planes one-hot too, and does C2 match?
+
+**New questions from these results.**
+- *Gain modulation.* How does the reward's drive onto the candidate switch the coupling from next
+  to now? Does it move units through the tanh, changing their gain? Decompose the candidate term's
+  change at a reward into its parts from $1-n^2$, $r$ and $1-z$.
+- *The reset gate and the closure leg.* Flattening the reset gate's reward drive costs the closure
+  leg 0.13–0.19, but the other known legs only 0.04–0.05. Why the closure?
+- *The value head.* It reads next+1 and next+2, not 'now'. Is it reading time since the last reward,
+  or the distance to come?
+- *Additive loading.* Wiping 'now' at a reward hurts the leg that starts there. Is the next goal
+  added to the vector (new = old + next − goal just reached) rather than written over it? Test: the
+  reward-step response of 'now' to its own content, in the maze frame.
+
+**Suggested order now.**
+1. 6 (slow points), 2 (weights alone, with the gates) and the gain-modulation decomposition.
+2. 3 (development over the 86 checkpoints): when do the readout, the vector and the shift appear,
+   relative to the closure advantage?
+3. 9 across the supervised pilot's nets: do passive observers hold a vector too?
+4. Item 27 (11–14) once C3 and C5 are trained.

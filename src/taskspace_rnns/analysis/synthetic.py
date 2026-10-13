@@ -17,20 +17,30 @@ random moves on held-out loops, recorded in the same format as rollout.py. Only 
 Two-period populations for item 27 (plant_two_period):
     separate      a lag code in units 0..n/2 for one period and n/2..n for the other
     delay_line    the same anchored units, lag in steps, in both periods
+
+A planted network for the connectivity gate (PlantedConveyorCell): a hand-built cell whose
+dynamics are a conveyor of goal maps, so its Jacobians and input sweep have a known answer. Its
+'now' plane holds the goal's location, or (now='move', 'place', 'stored') the vector from the
+agent to the goal, kept by one of three mechanisms (now_vector.py's gate).
 """
 # %%
 import numpy as np
+import torch
+from torch import nn
 
+from taskspace_rnns.cells import Cell
 from taskspace_rnns.maze_env import build_maze, MazeEnv, BeliefOracle
 from taskspace_rnns.tasks import CONDITIONS, make_task_set
 from taskspace_rnns.rollout import make_held_out_episodes
 from taskspace_rnns.analysis import features as F
 
 CODES = ('lag_rotated', 'lag_aligned', 'step_lag', 'place', 'slots', 'conveyor')
+MOVE_DIRS = np.array([[0, 1], [0, -1], [1, 0], [-1, 0]])      # up, down, right, left (maze_env.ACTIONS), as (x, y)
 
 
-def planted_behaviour(condition='C1', n_loops=6, n_episodes=20, n_steps=320, slip=1 / 6, seed=0):
-    """Belief-oracle episodes on held-out loops, with random moves. Returns record, maze."""
+def planted_behaviour(condition='C1', n_loops=6, n_episodes=20, n_steps=320, slip=1 / 6, seed=0, teacher='belief'):
+    """Oracle episodes on held-out loops, with random moves: the belief oracle, or (teacher='full')
+    her full-knowledge oracle, which the passive observers watch in training. Returns record, maze."""
     cond = CONDITIONS[condition]
     maze = build_maze(cond['maze'])
     rng = np.random.default_rng(seed)
@@ -38,18 +48,18 @@ def planted_behaviour(condition='C1', n_loops=6, n_episodes=20, n_steps=320, sli
     goals, periods, loop_id = make_held_out_episodes(task_set, maze, n_loops, n_episodes, rng)
 
     env = MazeEnv(maze, len(goals), seed=seed)
-    teacher = BeliefOracle(cond['periods'])
+    belief = BeliefOracle(cond['periods'])
     place = env.reset(goals, periods)
-    teacher.reset(env)
+    belief.reset(env)
     record = {'start': place.copy(), 'goals': goals, 'periods': periods, 'loop_id': loop_id}
     steps = {k: [] for k in ['place', 'reward', 'goal_idx', 'at_node', 'action']}
     for t in range(n_steps):
-        action = teacher.actions(env)
+        action = env.oracle_actions(noise_level=0) if teacher == 'full' else belief.actions(env)
         action = np.where(rng.random(len(goals)) < slip, rng.integers(4, size=len(goals)), action)
         steps['goal_idx'].append(env.goal_idx.copy())
         steps['at_node'].append(env.at_node())
         place, reward, action = env.step(action)
-        teacher.update(env, reward)
+        belief.update(env, reward)
         steps['place'].append(place)
         steps['reward'].append(reward)
         steps['action'].append(action)
@@ -111,23 +121,121 @@ def plant_two_period(record, maze, kind, n_units=128, noise=0.3, seed=0):
 
 
 def plant_rank_code(record, maze, shared=False, gains=(1.0, 0.8, 0.6, 0.5), place_gain=1.0,
-                    noise=0.3, n_units=128, seed=0):
+                    to_goal=False, to_action=False, goal_copy=False, noise=0.3, n_units=128, seed=0,
+                    return_planes=False):
     """
     Rank subspaces with the maze layout in each (rank_subspaces gate):
         h = sum_k gain_k Q_k xy(goal k ahead) + E place + noise
     Q_k are mutually orthogonal 2D subspaces (spatial conveyor), or one shared 2D subspace for all
     ranks (shared=True). xy is the goal node's position in the maze; E embeds the current place.
+    With to_goal=True rank 0 holds the vector from the current place to the goal instead,
+    xy(goal now) - xy(place), corridors at their midpoints (connectivity.goal_vs_place gate). With
+    to_action=True it holds the direction of the move made from this step, one maze unit long; with
+    both, half of each (now_vector.vector_or_action gate). goal_copy=True adds a second copy of the
+    current goal outside the planes, as a random pattern per goal location (now_vector.goal_information
+    gate). A copy of its coordinates would not do: at a fixed place it varies with the goal exactly as
+    the vector does, so the fitted 'now' plane absorbs it (the place/goal ratio catches that kind).
+    return_planes=True also returns the planes Q_k (N, 2) and the xy scale (one maze unit in xy).
     """
     rng = np.random.default_rng(seed)
     P = record['goals'].shape[1]
     Q = np.linalg.qr(rng.standard_normal((n_units, 2 * P)))[0]          # orthonormal columns
     Qk = [Q[:, :2] if shared else Q[:, 2 * k:2 * k + 2] for k in range(P)]
-    rc = maze['coords'][:maze['n_nodes']].astype(float)
+    rc = maze['coords'].astype(float)
     xy = np.column_stack([rc[:, 1], -rc[:, 0]])
-    xy = (xy - xy.mean(0)) / xy.std()
+    xy = (xy - xy[:maze['n_nodes']].mean(0)) / xy[:maze['n_nodes']].std()
     h = np.zeros(record['reward'].shape + (n_units,))
     for k in range(P):
         h += gains[k] * xy[F.goal_ahead(record, k)] @ Qk[k].T
+    if to_action:
+        move = np.linalg.norm(xy[1] - xy[0]) * MOVE_DIRS[record['action']]
+        vector = xy[F.goal_ahead(record, 0)] - xy[F.input_place(record)]
+        now = (vector + move) / 2 if to_goal else move
+        h += gains[0] * (now - xy[F.goal_ahead(record, 0)]) @ Qk[0].T
+    elif to_goal:
+        h -= gains[0] * xy[F.input_place(record)] @ Qk[0].T
     E = rng.standard_normal((maze['n_places'], n_units)) / np.sqrt(n_units)
     h += place_gain * E[F.input_place(record)] * np.sqrt(n_units) / 4
-    return h + noise * rng.standard_normal(h.shape)
+    h = h + noise * rng.standard_normal(h.shape)
+    if goal_copy:                                                     # drawn last: the rest is unchanged
+        G = rng.standard_normal((maze['n_nodes'], n_units))
+        G -= (G @ Q) @ Q.T                                            # outside the rank planes
+        h += gains[0] * G[F.goal_ahead(record, 0)] / np.linalg.norm(G, axis=1).mean() * np.sqrt(2)
+    if return_planes:
+        return h, Qk, float(np.linalg.norm(xy[1] - xy[0]))       # nodes 1 and 2: one maze unit apart
+    return h
+
+
+class PlantedConveyorCell(Cell):
+    """
+    A hand-built conveyor, ground truth for the connectivity gate (tests/test_connectivity.py).
+    P rank planes (2 dims each) lie in N units along Q: random orthonormal columns, or the first 2P
+    unit axes (aligned=True). On a step whose input carries a reward the planes shift down one rank,
+    and the top rank receives the current place's maze coordinates (wrap='write') or the bottom
+    rank's content (wrap='carry'; it writes only while the bottom rank is still empty, in the first
+    lap). Otherwise the planes hold. The rest of the state decays by half and is driven by a random
+    embedding of the input: a place-coded background.
+
+    now='location' (as above): the 'now' plane holds the current goal's location. In the vector
+    modes it holds the vector from the agent to the goal: at a reward it is loaded as next's
+    location minus the current place, and between rewards it is kept by
+        'move'    path integration: minus the step given by the previous-move input
+        'place'   difference of places: plus the previous place, held in an extra plane, minus the
+                  current one
+        'stored'  recomputation: the goal's location, held in an extra plane, minus the current place
+    (now_vector.py's gate; the vector modes write, wrap='write').
+    """
+
+    def __init__(self, maze, n_in, n_hidden=128, P=4, aligned=False, wrap='write', now='location', seed=0):
+        super().__init__()
+        assert now == 'location' or wrap == 'write'
+        rng = np.random.default_rng(seed)
+        self.n_hidden = self.state_size = n_hidden
+        self.n_places, self.P, self.wrap, self.now = maze['n_places'], P, wrap, now
+        Q = np.eye(n_hidden)[:, :2 * P] if aligned else np.linalg.qr(rng.standard_normal((n_hidden, 2 * P)))[0]
+        rc = maze['coords'].astype(float)
+        xy = np.column_stack([rc[:, 1], -rc[:, 0]])
+        xy = (xy - xy[:maze['n_nodes']].mean(0)) / xy[:maze['n_nodes']].std() + 2.0   # no node codes as empty
+        place_xy = xy.copy()
+        place_xy[maze['n_nodes']:] = 0                       # the write: nodes only
+        E = rng.standard_normal((n_in, n_hidden)) / np.sqrt(n_in)
+        if now in ('place', 'stored'):                       # one more plane: the previous place, or the goal
+            Q = np.linalg.qr(np.column_stack([Q, rng.standard_normal((n_hidden, 2))]))[0]
+        step = np.linalg.norm(xy[1] - xy[0]) / 2             # one step: half a node spacing
+        moves = step * np.array([[0, 1], [0, -1], [1, 0], [-1, 0]])        # up, down, right, left
+        self.register_buffer('Q', torch.tensor(Q, dtype=torch.float32))
+        self.register_buffer('place_xy', torch.tensor(place_xy, dtype=torch.float32))
+        self.register_buffer('all_xy', torch.tensor(xy, dtype=torch.float32))
+        self.register_buffer('moves', torch.tensor(moves, dtype=torch.float32))
+        self.register_buffer('E', torch.tensor(E, dtype=torch.float32))
+        self.anchor = nn.Parameter(torch.zeros(1))          # init_state reads the device from a parameter
+
+    def step(self, x, state):
+        Q, P, n = self.Q, self.P, self.n_places
+        coords = state @ Q
+        c = coords[:, :2 * P].reshape(-1, P, 2)
+        rest = state - coords @ Q.T
+        reward = x[:, n, None, None]
+        write = x[:, :n] @ self.place_xy
+        if self.wrap == 'write':
+            top = write
+        else:
+            empty = (c[:, 0] ** 2).sum(1, keepdim=True) < 1e-12
+            top = torch.where(empty, write, c[:, 0])
+        shifted = (1 - reward) * c + reward * torch.cat([c[:, 1:], top[:, None]], dim=1)
+        extra = []
+        if self.now != 'location':
+            r, here = reward[:, 0], x[:, :n] @ self.all_xy
+            loaded = c[:, 1] - here                          # at a reward: next's location minus here
+            if self.now == 'move':
+                kept = c[:, 0] - x[:, n + 1:n + 5] @ self.moves
+            elif self.now == 'place':
+                kept = c[:, 0] + coords[:, 2 * P:] - here
+                extra = [here]
+            else:
+                goal = (1 - r) * coords[:, 2 * P:] + r * c[:, 1]
+                kept = goal - here
+                extra = [goal]
+            shifted = torch.cat([(r * loaded + (1 - r) * kept)[:, None], shifted[:, 1:]], dim=1)
+        drive = x @ self.E
+        return torch.cat([shifted.reshape(-1, 2 * P)] + extra, dim=1) @ Q.T + 0.5 * rest + drive - (drive @ Q) @ Q.T

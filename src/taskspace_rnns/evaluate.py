@@ -16,6 +16,8 @@ Gate for analysis (both parts):
     1. at least 80% of known legs on a shortest path
     2. closure legs on a shortest path more often than search legs of the same length,
        p < 0.05 by permutation within length strata
+A mix of loop lengths (C3, C4) passes only when every period passes on its own (passes; user,
+2026-10-13): the pooled gate can hide a failing period.
 """
 # %%
 import numpy as np
@@ -26,18 +28,22 @@ from taskspace_rnns.agents import make_input
 
 GATE_SHORTEST = 0.8
 GATE_P = 0.05
+GATE_ACCURACY = 0.8          # her passive observers: next-reward accuracy after a reward
 
 
 @torch.no_grad()
 def run_episodes(agent, env, goals, periods, n_steps, goal_input_size=0, slip=0.0,
                  greedy=False, record_hidden=False, head='policy', record_state=False, state_hook=None,
-                 record_outputs=False):
+                 record_outputs=False, readout_hook=None):
     """
     Let the agent act for n_steps in env (one episode per env, all starting together).
     slip: probability of replacing the chosen action with a random one.
     head: the output that gives action logits ('policy' for RL, 'action' for DAgger).
     record_state: also keep the full recurrent state (for the LSTM, h and c).
-    state_hook: f(state) -> state applied after every step, e.g. to project out an axis.
+    state_hook: f(state) -> state applied after every step, e.g. to project out an axis; the heads
+    have already read the step's activity, so it acts from the next step on.
+    readout_hook: f(state) -> state applied after every step before the heads read it: the outputs,
+    the recorded h and the state carried on are the edited ones (steering.py).
     record_outputs: also keep the action probabilities and, for RL agents, the value readout.
     Returns dict of (n_steps, n_envs) arrays: place, reward, goal_idx (the target before the step),
     at_node, action; plus start (n_envs,) and, if asked, h (n_steps, n_envs, n_hidden).
@@ -62,6 +68,10 @@ def run_episodes(agent, env, goals, periods, n_steps, goal_input_size=0, slip=0.
     for t in range(n_steps):
         x = make_input(env.maze, place, reward, action, env.goal_idx, goal_input_size).to(device)
         out, h, state = agent.step(x, state)
+        if readout_hook is not None:
+            state = readout_hook(state)
+            h = agent.cell.hidden(state)
+            out = {k: head_(h) for k, head_ in agent.heads.items()}
         if state_hook is not None:
             state = state_hook(state)
         logits = out[head]
@@ -184,14 +194,29 @@ def fraction(x):
     return float(x.mean()) if len(x) else np.nan
 
 
+def episodes_of(record, keep):
+    """The record restricted to some episodes (bool or index array over episodes)"""
+    per_episode = ('goals', 'periods', 'loop_id', 'start')
+    return {k: (v[keep] if k in per_episode else v[:, keep]) for k, v in record.items()}
+
+
+def passes(score):
+    """The verdict that counts for a score row: its gate, or for a mix of loop lengths every period's
+    own gate (the passive observers' periods carry only their accuracy)"""
+    if 'by_period' not in score:
+        return bool(score['gate'])
+    return all(s['gate'] if 'gate' in s else s['accuracy'] >= GATE_ACCURACY for s in score['by_period'].values())
+
+
 def score_agent(record, maze):
-    """Performance summary and gate verdict for one set of held-out episodes"""
+    """Performance summary and gate verdict for one set of held-out episodes; for a mix of loop
+    lengths (C3, C4), also each length's own summary under 'by_period'"""
     legs = extract_legs(record, maze['dist'])
     on_path = legs['length'] == legs['shortest']
     closure_rate, matched_search_rate, p = closure_test(legs)
     known_shortest = fraction(on_path[legs['known']])
 
-    return {
+    score = {
         'reward_per_100': 100 * record['reward'].mean(),
         'n_legs': len(on_path),
         'known_shortest': known_shortest,
@@ -201,6 +226,10 @@ def score_agent(record, maze):
         'closure_p': float(p),
         'gate': bool(known_shortest >= GATE_SHORTEST and p < GATE_P),
     }
+    periods = np.unique(record['periods'])
+    if len(periods) > 1:
+        score['by_period'] = {str(P): score_agent(episodes_of(record, record['periods'] == P), maze) for P in periods}
+    return score
 
 
 def oracle_reward_per_100(env, goals, periods, n_steps):

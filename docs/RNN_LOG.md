@@ -516,3 +516,999 @@ tighter next+1 map in C2 (disparity 0.02–0.03 vs 0.16–0.18). Slip and clean 
 - *'Now'.* It needs samples from earlier in the leg, where it is not collinear with place.
 - *Replication.* n = 1 net per condition: descriptive. The other passing nets, LSTMs included, cost
   about 25 min each.
+
+## 2026-10-03 — goal-rank maps by third of the leg, with place removed and kept
+
+**Question** (user): is removing place what destroys the late-leg map for 'now'? Plot without
+removing it, or use earlier parts of the leg where the confound is weaker.
+
+**Decisions** (user):
+- place removed, and place kept;
+- the early, mid and late thirds of each leg;
+- the full analysis for each.
+
+**Built.**
+- `rank_subspaces.leg_window_mask(record, window)` and `remove_place`, threaded through geometry,
+  controls and the bottleneck. The defaults reproduce the late / place-removed results exactly
+  (angles and map p identical).
+- `run_rank_subspaces.py --window --keep_place`. Outputs are named
+  `..._<window>_place_{removed,kept}`; the first runs keep their unsuffixed names.
+- `--grid`: a maps-by-third page per net.
+- `rank_subspaces.place_part`: activity replaced by its mean at each place. Rank vectors are
+  linear in activity, so with place kept they are exactly this place part plus the place-removed
+  ones. The test asserts this.
+- Tests: `tests/test_rank_subspaces.py`, 20 passing.
+
+**Runs.**
+- 12, all `EXIT=0`, in the interactive allocation (2026-10-02 23:45 to 2026-10-03 01:33).
+- Samples per third (slip): early 67,016 / 67,917; mid 55,645 / 56,059; late 41,184 / 40,916
+  (C1 / C2).
+
+**How much the current place gives away.** Place alone decodes, cross-validated by loop:
+
+| third of the leg | now | next | next+1 | next+2 |
+|---|---|---|---|---|
+| early | 0.13–0.14 | 0.12 | 0.10–0.11 | 0.75–0.77 |
+| mid | 0.23–0.24 | 0.09–0.10 | 0.11–0.13 | 0.28 |
+| late | 0.57–0.58 | 0.10–0.15 | 0.10–0.12 | 0.19–0.20 |
+
+Phase 0 is the step after a reward, so its input place is the goal just left (next+2). The last step
+is in the corridor into the current goal.
+
+**The nets' own place code is a maze map.** Its mean activity at the 9 nodes has Procrustes
+disparity 0.01–0.02 early and mid, and 0.09–0.11 late; its top 2 PCs carry 0.68–0.86 of the
+variance.
+
+So the planted place-code reference stored with the place-kept results understates how good a map
+place alone can draw, because it gives each place a random vector. The reference used here is the
+nets' own place part instead. This is a change from the plan, made for that reason; the
+per-variant figures still show the planted reference in their titles.
+
+**Maps.** Each cell is Procrustes disparity, with the map's size in brackets; "ns" marks
+p > 0.0125, and every other entry has p ≤ 0.005. Cells give C1 | C2, slip.
+
+| third | part | now | next | next+1 | next+2 |
+|---|---|---|---|---|---|
+| early | kept | 0.01 (4.0) \| 0.01 (4.2) | 0.28 (2.6) \| 0.02 (2.9) | 0.06 (3.0) \| 0.03 (2.8) | 0.01 (4.5) \| 0.01 (5.1) |
+| early | place part | 0.37 (0.5) \| ns (0.5) | ns (0.1) \| ns (0.2) | ns (0.1) \| ns (0.1) | **0.00 (4.3) \| 0.01 (5.0)** |
+| early | rest = place removed | 0.02 (4.1) \| 0.01 (4.4) | 0.29 (2.6) \| 0.02 (2.9) | 0.06 (3.0) \| 0.03 (2.8) | **ns (1.7) \| ns (1.6)** |
+| mid | kept | 0.03 (3.4) \| 0.01 (3.6) | 0.04 (2.8) \| 0.01 (3.6) | 0.13 (2.7) \| 0.02 (3.0) | 0.02 (4.6) \| 0.01 (4.6) |
+| mid | place part | 0.05 (1.4) \| 0.02 (1.6) | 0.39 (0.2) \| ns (0.2) | ns (0.2) \| ns (0.2) | 0.03 (1.9) \| 0.05 (2.2) |
+| mid | rest = place removed | **0.01 (3.7) \| 0.01 (3.8)** | 0.03 (2.9) \| 0.01 (3.6) | 0.12 (2.7) \| 0.02 (3.0) | **0.05 (3.3) \| 0.01 (3.2)** |
+| late | kept | 0.12 (2.9) \| 0.01 (3.7) | 0.03 (2.9) \| 0.01 (3.6) | 0.17 (2.5) \| 0.03 (2.9) | 0.04 (3.7) \| 0.02 (3.4) |
+| late | place part | **0.04 (2.5) \| 0.01 (3.1)** | 0.50 (0.3) \| ns (0.2) | ns (0.1) \| ns (0.2) | 0.27 (0.6) \| 0.21 (0.7) |
+| late | rest = place removed | **ns (1.8) \| ns (1.8)** | 0.02 (2.9) \| 0.01 (3.5) | 0.16 (2.5) \| 0.03 (2.9) | 0.05 (3.5) \| 0.04 (3.4) |
+
+**Decoding with place removed.** Logistic, within rank, held-out loops; chance 0.11. Cells give
+C1 / C2.
+
+| third | now | next | next+1 | next+2 | largest off-diagonal (non-goal node) | angles among next..next+2; now vs next+2 |
+|---|---|---|---|---|---|---|
+| early | 0.70 / 0.73 | 0.65 / 0.66 | 0.73 / 0.74 | 0.35 / 0.36 | 0.20 (0.02–0.06) | 41–73°; 56–63° |
+| mid | 0.65 / 0.69 | 0.68 / 0.75 | 0.74 / 0.81 | 0.81 / 0.82 | 0.09 (0.02–0.04) | 74–84°; 47–49° |
+| late | 0.49 / 0.49 | 0.70 / 0.74 | 0.73 / 0.78 | 0.87 / 0.90 | 0.11 (0.01–0.06) | 72–82°; 66–70° |
+
+Bottleneck decoders, mid: 0.49–0.63 at every rank, and M fits the maze in 100/100 decoders per run.
+
+**Reading.**
+1. **Yes, removing place is what erased the late 'now' map.**
+   - Late in a leg, the 'now' map is carried by the place code. The place part alone draws it
+     (disparity 0.01–0.04, at size 2.5–3.1 of the kept 2.9–3.7), and nothing map-like is left
+     after removing it.
+   - The same is true of next+2 early in the leg, where the agent stands on the goal it just left.
+   - So the goal being approached and the goal being left are represented through place at the two
+     ends of a leg.
+2. **Away from those ends, each goal has its own map beyond place.**
+   - Mid-leg, with place removed, all four ranks lay out the maze, 'now' included (disparity 0.01,
+     size 3.7–3.8, more than twice its place part).
+   - next, next+1 and next+2 are 74–84° apart.
+   - Rank decoders reach 0.65–0.82 with off-diagonals ≤ 0.09.
+   - 'now' also has its own map early in the leg (0.01–0.02).
+3. **'Now' and next+2 are the least separated pair** mid-leg (47–49°; VAF up to 0.36–0.40). They are
+   the two ends of the current leg.
+4. **Clean policy, mid, place removed:** maps at all ranks (p 0.0001), logistic 0.66–0.83.
+   'Now' and next+2 come closer (26–35°), because clean paths between them are stereotyped.
+
+**Caveats.**
+- Early in the leg, what is left of next+2 beyond place is weak (decoding 0.35–0.36). It is partly
+  confused with next+1 (0.20 vs 0.06 for a non-goal node) and only 41–60° from next and next+1.
+- The last move, which is also in the input, still carries next+2 mid-leg (0.53 with place). It was
+  not removed, by the user's choice.
+- n = 1 net per condition.
+- The untrained baseline is still to do.
+
+**Figures** (`figures/rank_subspaces/`):
+- per variant, `2026-10-02_2345_*` to `2026-10-03_0105_*`, named by rollout, third and place
+  handling;
+- one page per net, `2026-10-03_0134_rl_C{1,2}_gru_Lnew_s*_slip_maps_by_window.{png,pdf}`, with
+  kept = place part + rest for each third on one scale.
+
+## 2026-10-03 — animation: behaviour beside the goal-rank subspaces
+
+`animate.py --subspaces <rollout>` plays one held-out episode by the final checkpoint, on its own
+policy, and projects the activity at every step into each goal-rank subspace.
+- **Fit.** The subspaces come from the analysis rollout of the same net, with every episode of the
+  animated loop left out.
+- **Maps.** Each rank's node map is put in maze coordinates by a scale, rotation and reflection fit,
+  so every panel reads like the maze.
+- **Offset.** Projections are offset so that, on average, they land on their goal's node.
+
+**Decisions** (user):
+- C1 GRU s2; the mid third of each leg for the fit; 5 steps/s.
+- Two versions:
+  - place removed: filled points are activity minus its place mean, and open points are raw;
+  - place kept: the fit and the points are both raw activity.
+- Points: each step faint, and the mean over the current leg so far bold, reset at each reward.
+- A ring marks the node of the goal at each rank, dashed until that goal is found.
+- The maze panel shows only the agent, goals, the current target and policy arrows. Decoded-goal
+  markers were tried and dropped as clutter.
+
+**Loops.**
+- Loop 0 (1→2→3→6) has three 2-step legs, so the goal changes every 0.4 s even at 5 steps/s.
+- Loops 39 (2→8→4→6, every leg 4 steps) and 19 (1→3→4→9, legs 4–8) are animated instead.
+
+**Measured.**
+- *Per step:* projections are noisy. Every step after lap 1 lands on its goal's node in 42–66% of
+  steps (chance 11%), typically about one node spacing off. The panels show this honestly rather
+  than smoothing it away.
+- *Leg means:* they put 'now' on its node in 70–81% of steps; the other ranks change little, at
+  0.43–0.65.
+- *Place means:* subtracting means from all thirds of the leg is slightly better than mid-only
+  means (on the right node 42–66% vs 42–59%), so all thirds are used.
+- *Raw projections:* they score about the same under any fit, 0.18–0.55 on loops 39 and 19. A
+  late-leg fit puts 'now' at 0.11–0.20 at other steps.
+
+**Tests** (9, passing):
+- the similarity transform recovers a known scale, rotation and reflection;
+- projections land on their goals' nodes, with one loop left out;
+- the fit mask drops every episode of the animated loop;
+- the leg running mean resets after each reward;
+- both versions render.
+
+The place-kept projection test uses a conveyor without a place term. Kept in, a place code made of
+random vectors distorts the planes of the ranks that place predicts (map error up to 1.4), which
+says nothing about the pipeline: the nets' own place code is itself a maze map.
+
+**Files.** `figures/animations/2026-10-03_1123_rl_C1_gru_Lnew_s2_loop{39,19}_rank_subspaces_mid_place_{removed,kept}.mp4`.
+Earlier renders are superseded and kept: `2026-10-03_1100_*loop0*`, and `2026-10-03_1108_*` and
+`2026-10-03_1112_*`, which have the decoded-goal markers.
+
+## 2026-10-05 — capacity × backprop pilot, status
+
+**Array 3674751.** 17 of 24 runs finished. Tasks 6, 7, 10 and 20–23, all leaky, hit the 12 h
+walltime at 250–395M steps. They were resubmitted as array 3685092, resuming from checkpoints.
+The runs that were unfinished on 2026-10-02 have all finished at 4e8:
+- C1 LSTM 250 s3 passes, first at 210M;
+- C1 leaky 250 s3, C2 leaky 100 s3 and C2 leaky new s3 do not pass.
+
+So level 250 ends at 7/8 gated cells passing.
+
+C1 level new, last test, seeds 2 and 3:
+
+| cells | H | backprop | gate | held-out rewards/100 | known legs | closure vs matched search |
+|---|---|---|---|---|---|---|
+| vanilla | 128 | 32 | 0/2 | 11.2–11.5 | — | 0.40–0.42 vs 0.37–0.42 |
+| vanilla | 128 | 64 | 0/2 | 11.4–11.6 | — | no advantage |
+| vanilla | 230, 268 | 32, 64 | 0/8 | 11.1–11.9 | — | no advantage |
+| leaky | 128 | 32 | 0/2 | 12.1–13.7 | 0.51–0.60 | 0.39–0.44 vs 0.36 |
+| leaky | 128 | 64 | 0/2 (one at 395M) | 14.8–16.4 | 0.62–0.66 | 0.51–0.54 vs 0.39–0.42, p ≤ 0.005 |
+| leaky | 230, 268 | 32 | 0/4 (two unfinished) | 10.8–14.7 | 0.43–0.62 | 0.38–0.45 vs 0.34–0.36 |
+| leaky | 230, 268 | 64 | 0/4 (all unfinished, 250–300M) | 15.9–17.6 | 0.68–0.73 | 0.44–0.54 vs 0.36–0.42 |
+| GRU | 128 | 32 | 2/2, first pass 145–170M | 24.1–24.2 | — | 0.86–0.88 vs 0.37–0.38 |
+| GRU | 128 | 64 | 2/2, first pass 60–65M | 24.6–25.0 | — | 0.91–0.97 vs 0.43 |
+| LSTM | 128 | 32 | 2/2, first pass 200–350M | 22.8–24.4 | — | 0.59–0.82 vs 0.37–0.43 |
+| LSTM | 128 | 64 | 2/2, first pass 85–90M | 24.5–25.0 | — | 0.91–0.98 vs 0.41–0.43 |
+
+**Reading.**
+- *Vanilla:* neither more units nor longer backprop rescues it.
+- *Leaky:* backprop 64 raises held-out reward by about 3 rewards/100. Its known legs, the legs to
+  already-found goals that take a shortest path, rise from 0.43–0.62 to 0.62–0.73, short of the
+  0.8 the gate needs.
+- *Leaky closure:* in 9 of 12 leaky runs the closure leg already beats matched search, p < 0.05.
+  "Ungated cells never generalise" is therefore too strong for the leaky cell. It shows weak
+  one-shot inference but fails to execute the known legs reliably.
+- *Gated cells:* backprop 64 makes them learn 2–4× faster and close better.
+- n = 2 seeds; descriptive. Final numbers wait for array 3685092.
+
+**Figure guide.** `docs/RANK_SUBSPACE_FIGURES.md` explains every panel of the rank-subspace figures
+in plain language.
+
+**Methods write-up** (2026-10-05). `docs/methods/` holds one file per topic: task and environment,
+networks, training, evaluation, recordings, rank subspaces, animations and the other readouts.
+- Each file has a plain-language summary, paper-style methods with parameter tables, and the
+  synthetic checks that validate them.
+- Each method is marked as used for results or built but not yet run.
+- Every value was checked against the code's defaults.
+
+**Training figures updated** (2026-10-05 12:35).
+- *Training curves:*
+  - `figures/training_curves/2026-10-05_1235_C1_C2_by_level` covers 88 runs: C1 and C2 at every
+    level, with 128 units and backprop 32.
+  - `figures/training_curves/2026-10-05_1235_C1_new_capacity_bptt` covers 40 runs: C1 level new
+    with every capacity and backprop variant.
+- *Training vs held-out loops:* `figures/train_vs_heldout/` has the same two sets, under the same
+  names.
+- *Partial runs:* the four leaky runs of array 3685092 still running (230 and 268 units, backprop
+  64) appear partial, at 300–360M steps.
+- *Layout fix:* row headers now take two lines, and the "known legs" axis label wraps. The
+  `_1231` and `_1233` renders had clipped headers and overlapping labels; they are kept, but
+  superseded.
+
+## 2026-10-08 — capacity × backprop pilot, final
+
+All 24 runs finished at 4e8. The last 7, the leaky resubmissions in array 3685092, ended on
+2026-10-05.
+
+| leaky, C1 new | seed | held-out rewards/100 | known legs | closure vs matched search (p) | gate |
+|---|---|---|---|---|---|
+| H 128, backprop 32 | 2 / 3 | 13.7 / 12.1 | 0.60 / 0.51 | 0.44 vs 0.36 (0.0095) / 0.39 vs 0.36 (0.20) | no / no |
+| H 128, backprop 64 | 2 / 3 | 15.3 / 16.4 | 0.65 / 0.66 | 0.51 vs 0.41 (0.002) / 0.54 vs 0.39 (0.0005) | no / no |
+| H 230, backprop 32 | 2 / 3 | 14.7 / 12.4 | 0.62 / 0.54 | 0.45 vs 0.34 (0.0005) / 0.41 vs 0.36 (0.0475) | no / no |
+| H 230, backprop 64 | 2 / 3 | **22.6** / 17.9 | **0.95** / 0.73 | 0.61 vs 0.40 (0.0005) / 0.57 vs 0.38 (0.0005) | **yes, first at 340M** / no |
+| H 268, backprop 32 | 2 / 3 | 13.2 / 13.8 | 0.53 / 0.60 | 0.38 vs 0.36 (0.31) / 0.46 vs 0.35 (0.0025) | no / no |
+| H 268, backprop 64 | 2 / 3 | 17.0 / 18.2 | 0.72 / 0.76 | 0.54 vs 0.42 (0.001) / 0.51 vs 0.38 (0.0005) | no / no |
+
+- **Vanilla.** 0/12 in every variant: held-out 11.1–11.9, and no closure advantage beyond one
+  marginal p = 0.047.
+- **Gated cells.** 8/8, with or without backprop 64. With it they first pass at 60–90M steps
+  instead of 145–350M.
+
+**Reading.**
+- *First ungated pass.* Leaky H 230 with backprop 64, seed 2, is the first ungated network to pass
+  the gate: 22.6 held-out rewards/100 and 0.95 known legs.
+- *Backprop length.* It is the factor that matters for the leaky cell. Every backprop-64 leaky run
+  beats its backprop-32 twin on held-out reward (15.3–22.6 vs 12.1–14.7) and on known legs.
+  Capacity alone (backprop 32) does nothing.
+- *Budget.* The backprop-64 leaky curves are still rising at 4e8, so the budget, not the cell, may
+  be what limits the other five.
+- *Vanilla* fails in every variant.
+- n = 2 seeds per variant; descriptive.
+
+**Figures:** `figures/training_curves/2026-10-08_1210_*` and `figures/train_vs_heldout/2026-10-08_1210_*`,
+for C1_C2_by_level and C1_new_capacity_bptt, with all runs final. The 2026-10-05 renders are
+superseded.
+
+## 2026-10-12 — supervised pilot: built, checked, submitted, first look
+
+**Why.** In RL, the gated cells generalise only from many training loops: 0/8 at 100, 7/8 at 250,
+12/12 at 605. The loops available per period:
+
+| maze | AB | ABC | ABCD | ABCDE |
+|---|---|---|---|---|
+| full, train / held out | 29 / 7 | 134 / 34 | 605 / 151 | 2,419 / 605 |
+| 8-node, train / held out | 22 / 6 | 90 / 22 | 336 / 84 | 1,075 / 269 |
+
+C4 (ABC/AB on the 8-node maze, 90 + 22 training loops) is below the RL threshold. The pilot asks
+whether dense supervision lowers the number of loops a network needs to generalise.
+
+**Decisions** (user, 2026-10-12).
+- A supervised pilot first, before any item-27 runs:
+  - arms: passive window (hers), passive stateful, and DAgger;
+  - C1 and C2 (without and with the goal index), with GRU, LSTM and leaky cells;
+  - levels 35, 100, 250 and new, seeds 2 and 3: 144 runs;
+  - 4e8 network steps, with backprop 64 for the stateful and DAgger arms.
+- Item 27 after the pilot:
+  - C4 supervised only, and only if the pilot generalises with few loops;
+  - C3 (ABCD/ABCDE) in RL;
+  - AB/ABCD on the 8-node maze in RL.
+
+**Code** (`train_supervised.py`).
+- Checkpoints and tests on the RL schedule, from step 0. Each checkpoint holds the optimiser, the
+  step count and the four random streams, and `--resume` is exact.
+- `--bptt` for the stateful and DAgger arms, by the A2C scheme: stored-state rerun, leaky noise
+  replay, loss on the newest chunk. The window arm trains on fixed 25-step windows and refuses it.
+- Run ids gain `_bptt<k>`. `make_runs.py` wave 6 writes `sbatch/runs_wave6_supervised_pilot.txt`:
+  144 lines, every line with `--resume`, and `--bptt 64` on the stateful and DAgger lines.
+- `plotting.py --kind supervised` draws into `figures/supervised_curves/`:
+  - the passive arms as an accuracy grid: rows arm × condition, columns level, held-out solid,
+    training pale, chance 1/9, gate 0.8;
+  - DAgger as training vs held-out loops.
+
+**Checks.** `tests/test_supervised_windows.py`, 15 tests, all passing:
+- the windowed path forced at 32 steps equals the plain loop (max |diff| = 0), for the stateful
+  and DAgger arms × 4 cells;
+- backprop 64 changes the weights;
+- resume is exact, in weights and history rows, for DAgger leaky and stateful LSTM with backprop
+  64, and for the window arm with a GRU;
+- the step-0 checkpoint is a fresh net, and the window arm refuses `--bptt`.
+
+**Timing.** One run alone, 2 threads, warm:
+
+| arm, cell | seconds per batch | network steps per batch | 4e8 steps |
+|---|---|---|---|
+| DAgger, GRU | 0.96 | 10,240 | 10.5 h + 0.1 h of tests |
+| DAgger, leaky | 1.02 | 10,240 | 11.1 h |
+| stateful, LSTM | 0.58 | 10,240 | 6.2 h |
+| window, LSTM | 0.20 | 9,600 | 2.3 h + 0.4 h of tests |
+
+- The window arm's tests are slow because her sliding readout reruns a 25-step window at every
+  step.
+- About 1,900 CPU-hours in all.
+- The DAgger runs are close to the 12 h walltime and will need resubmitting with `--unfinished`.
+
+**Submitted** 2026-10-12 11:43, as job 3750203:
+`sbatch --array=0-143 --time=0-12:00 --job-name=supervised sbatch/train_array.sbatch sbatch/runs_wave6_supervised_pilot.txt`.
+- 91 tasks started at once: all 48 window runs and 43 stateful.
+- At 12:35, 53 were pending: 5 stateful and all 48 DAgger.
+
+**First look** (12:35). Passive arms only, at 45–110M of 4e8 network steps.
+- The gate is accuracy ≥ 0.8 at the step right after a reward, after the first lap: where will the
+  next reward be? Chance is 1/9.
+- Ranges are over runs (cells × conditions × seeds), at each run's latest test.
+
+| arm | level | runs | gate on held-out loops | held-out accuracy | training accuracy | first pass |
+|---|---|---|---|---|---|---|
+| window | 35 | 12 | 0/12 | 0.26–0.38 | 0.99–1.00 | — |
+| window | 100 | 12 | 1/12 | 0.66–0.84 | 0.98–1.00 | 25–70M (some fall back) |
+| window | 250 | 12 | 12/12 | 0.87–0.98 | 0.97–0.99 | 15–45M |
+| window | new | 12 | 12/12 | 0.94–0.99 | 0.97–0.99 | 10–40M |
+| stateful | 35 | 12 | 0/12 | 0.23–0.32 | 1.00 | — |
+| stateful | 100 | 11 | 0/11 | 0.64–0.79 | 0.99–1.00 | 30–40M (all fell back) |
+| stateful | 250 | 10 | 10/10 | 0.96–1.00 | 0.99–1.00 | 10–30M |
+| stateful | new | 10 | 10/10 | 0.98–1.00 | 0.99–1.00 | 10–25M |
+
+- **Level 35** memorises. Training accuracy is 0.99–1.00, while held-out accuracy is 0.23–0.38
+  and has been flat since about 10M steps.
+- **Level 100** generalises partially.
+  - Held-out accuracy is 0.64–0.84 and has plateaued since about 30–50M steps.
+  - By cell, LSTM ≥ GRU > leaky: in the window arm 0.77–0.84, 0.75–0.79 and 0.66–0.73.
+  - A few runs cross 0.8 and fall back, so the gate count here is noisy.
+- **Levels 250 and new.** Every run passes, leaky included, first at 10–45M network steps.
+- **C1 and C2** do not differ yet.
+
+**Reading** (provisional; the runs are a quarter done or less).
+- *Speed and cells.* Dense supervision makes generalisation much easier to learn. At 250 loops,
+  RL's gated cells first passed at 135–240M steps, and its ungated cells never did. The passive
+  observers pass within 10–45M, the leaky cell included.
+- *Loop threshold.* So far supervision does not lower the number of loops needed. Both RL and the
+  passive observers switch from memorising to inferring between 100 and 250 training loops. Level
+  100 is partial (0.64–0.84) where RL failed outright.
+- *Caveat: lap 1 is easier to watch than to perform.* The passive arms watch the full-knowledge
+  oracle, which heads straight to each goal from the first lap, so the observer sees the loop's
+  order without search. The test step, just after a reward, carries no heading. DAgger, which acts
+  and learns from the belief oracle, is the arm comparable with RL, and it has not started.
+
+## 2026-10-12 — connectivity of the two best GRUs, in the goal-rank basis
+
+**Question** (user, 2026-10-12):
+- Is the abstract task structure in the connections themselves, and what do they look like?
+- Are there units that gate between task structures?
+- What else can we ask of the weight matrix?
+
+Methods are in `docs/methods/09_connectivity.md`; the brainstorm of next analyses is in
+`DYNAMICS_ANALYSIS_PLAN.md` §12.
+- **Nets:** rl_C1_gru_Lnew_s2 and rl_C2_gru_Lnew_s3.
+- **Recordings:** slip, 151 held-out loops × 4 episodes.
+- **Samples:**
+  - 2,000 hold steps (mid-leg; 55,645 and 56,059 available);
+  - 2,000 reward steps (33,150 and 34,296 available).
+
+**Decisions forced by the synthetic gate while building it.**
+1. *Basis.* The rank-subspace fit (mid third, place removed) put a planted conveyor's planes only
+   0.60 ('now') and 0.26 (next+2) inside the true ones, because the previous move, which is in the
+   input, confounds them. The fix:
+   - remove the mean for each input combination (place × previous move × previous reward);
+   - fit each rank on its least-confounded thirds of the leg.
+
+   This gives 0.99, 0.995, 0.90 and 0.75.
+2. *Unit-level null.* A label shuffle flagged a rotated planted code as wired unit to unit. It was
+   replaced by random rotations of the unit basis.
+3. *Model-free fit.* It cannot tell a write from a carry: at a reward, the input place is the goal
+   that 'now' held a step before. The test asserts only what it can see.
+4. *Oblique coordinates.* The planes are not orthogonal. Orthogonal projection, in the first
+   (untagged) results, showed their overlap as cross-talk; reading $c = G^{-1}Vh$ fixes it (`_v2`).
+5. *Map-test ties* (`_v4`). One of the 2,000 seeded relabellings is a symmetry of the maze, so it
+   reproduces the layout exactly, and rounding decided whether it counted. It now always counts.
+   This changes p only at the floor, by one count; the same fix is in `rank_subspaces.map_procrustes`.
+
+**Files.** Results are `_v5`: `data/results/connectivity_<run>_v5.{npz,json}` and
+`figures/connectivity/2026-10-12_1229_<run>_v5.{png,pdf}`. `_v5` equals `_v4` in everything they
+share and adds the gates by plane. Earlier versions are kept, superseded.
+
+**Results.**
+
+| question | measure | C1 GRU s2 | C2 GRU s3 | a perfect conveyor |
+|---|---|---|---|---|
+| hold between rewards | Jacobian diagonal blocks, singular values | now 1.00, 0.99; next 0.89, 0.82; next+1 0.89, 0.78; next+2 0.74, 0.62 | now 0.95, 0.94; next 0.89, 0.82; next+1 0.84, 0.80; next+2 0.91, 0.62 | 1 |
+| | model-free diagonal block norms (R²) | 1.23–1.31 (0.82–0.88) | 1.17–1.29 (0.75–0.92) | 1.41 |
+| shift at a reward | Jacobian block next → now (map p) | 1.13 (0.0005) | 0.97 (0.0005) | 1.41 |
+| | next+1 → next | 0.58 (0.0005) | 0.57 (0.0005) | 1.41 |
+| | next+2 → next+1 | 0.50 (0.0005) | 0.37 (0.003) | 1.41 |
+| the wrap | now → next+2 | 0.04 (0.055) | 0.07 (0.076) | 0 (write) or 1.41 (carry) |
+| what the place writes at a reward | sweep size, disparity (p) | now 3.33, 0.02 (0.001); next+2 1.10, 0.06 (0.0005); next and next+1 0.94–1.06, 0.44–0.53 | now 2.75, 0.04 (0.001); the others 0.68–0.77, 0.22–0.42 (≤ 0.0035) | next+2 only |
+| the input embedding | place weights against the maze, disparity (p) | candidate 0.015 (0.001); reset 0.24; update 0.41 | candidate 0.021 (0.001); reset 0.26; update 0.55 | — |
+| which GRU term shifts | next → now: candidate / hold / gate | 1.12 / 0.09 / 0.11 | 0.99 / 0.06 / 0.04 | — |
+| which plane is rewritten | update gate z by plane, hold → reward | now 0.53 → 0.31; the others 0.70–0.75 → 0.60–0.65 | now 0.47 → 0.32; the others 0.63–0.74 → 0.60–0.75 | — |
+| | the reward input's weight on z, by plane | now −1.57; the others −0.93 to −0.95 | now −1.44; the others −0.82 to −0.91 | — |
+| location, or vector to the goal | 'now': place/goal ratio, cos(A, −B), R² | 0.91, 0.98, 0.66 | 1.00, 1.00, 0.71 | location ~0; vector 1, 1 |
+| | the other ranks: ratio | 0.45–0.52 | 0.27–0.42 | floor from tilted planes: 0.29–0.51 |
+| single units | disentanglement (rotation null, 95%), p | 0.48 (0.42–0.44), 0.005 | 0.51 (0.42–0.45), 0.005 | planted, aligned: 0.95 |
+| | shift motif (null), p | 0.13 (0.10–0.15), 0.33 | 0.17 (0.14–0.19), 0.39 | planted, aligned: 0.43 |
+
+**Reading.**
+1. *The conveyor is in the dynamics.* At a reward, the next goal is carried into 'now' by a full,
+   map-preserving transfer. The shifts further down are weaker (0.37–0.58, against 1.41 for an
+   exact transfer) but keep their maps.
+2. *'now' holds the vector from the agent to the current goal,* not the goal's location.
+   - The place term is equal and opposite to the goal term: ratios 0.91 and 1.00, cosines 0.98 and
+     1.00.
+   - That is far above what a tilted plane of a location code picks up (≤ 0.51).
+   - The place input writes its largest map into 'now'.
+   - So the policy could read the direction to go straight from 'now'. That is not yet tested.
+3. *The reward targets the gate of 'now'.*
+   - Between rewards, the 'now' plane's units are the least held, z 0.47–0.53: a vector to the
+     goal must change with every move.
+   - The reward input's weight on their update gate is the most negative of any plane, −1.44 to
+     −1.57. At a reward their z falls to 0.31–0.32, while the other planes change by −0.10 to
+     +0.01.
+   - The candidate carries the new content in.
+   - Grouping units by their summed loading on all planes averages this away: z 0.67 vs 0.69 at
+     hold steps in C1.
+4. *No wrap through the connections.* next+2 is refilled from the input. In C1 the place writes a
+   maze map into next+2 at a reward (disparity 0.06), as the planted 'write' cell does. In C2 the
+   write is spread over next to next+2 (0.22–0.42).
+5. *Between rewards, perturbations of next to next+2 decay* (singular values 0.62–0.91), while
+   their content persists (model-free fit). That is what a set of stored states would do; a neutral
+   plane would not. 'now' is close to neutral (0.94–1.00). This is a hypothesis for the slow-point
+   analysis.
+6. *No unit-level wiring.* The rank code leans slightly towards single units (p 0.005), but is far
+   from anchored cells (0.48–0.51, against 0.95 for the planted aligned code). There is no
+   unit-to-unit shift motif.
+7. *C1 vs C2.* The goal-index input changes no qualitative result.
+
+**Not established.**
+- n = 1 net per condition, GRU only. The LSTM needs its cell state in the Jacobian; the passing
+  leaky net is next.
+- The untrained baseline, and the clean policy.
+- The place terms of next to next+2: they lie inside the tilted-plane floor, and their signs are
+  inconsistent.
+
+## 2026-10-12 (afternoon) — C4 submitted; how the 'now' vector is read, kept, learned and needed
+
+**C4 supervised runs** (user: "run it now please").
+- **Wave 7** (`make_runs.py`): window and stateful × GRU, LSTM, leaky × seeds 2 and 3, on C4 (ABC/AB,
+  8-node maze; 90 + 22 training loops, 22 + 6 held out), level new, 4e8 network steps.
+  - Every line has `--resume`, and the stateful lines have `--bptt 64`.
+  - Runs file: `sbatch/runs_wave7_supervised_C4.txt`.
+- **Per-period score.** `score_watching` adds a `by_period` entry (AB and ABC separately) for
+  mixed-period conditions. It draws no random numbers, and C1/C2 rows are unchanged.
+- **Plot fixes.** Column titles now give the loop counts per period, and the chance line is 1/nodes
+  (1/8 on C4).
+- **Checks.**
+  - C4 smoke tests pass: stateful GRU with backprop 64, window LSTM, and the per-period key.
+  - The runs file has 12 lines and 12 distinct run ids, with no existing folders.
+- **Submitted** at 13:12 as job 3750315. At 13:42 it was pending on priority behind the pilot (105
+  tasks running, 39 pending).
+- **Note:** C4 draws the period 50/50, so each AB loop is seen about 4× as often as each ABC loop.
+
+**The leaky net joins the connectivity analysis** (connectivity `_v6`).
+- **Recording:** `rl_C1_leaky_Lnew_s2_h230_bptt64`, slip, 151 held-out loops × 4 episodes.
+- **Fix.** `run_connectivity` now evaluates in eval mode: `load_agent` returns a net in training
+  mode, so the leaky cell's training noise was on in its first reconstruction check. GRU `_v6`
+  equals `_v5` to 6e-15.
+- **New:** the leaky cell's Jacobian split into its leak and recurrent terms, with the recurrent gain
+  of each unit (`connectivity.leaky_terms`; they sum to the Jacobian).
+
+| | leaky net | GRUs (C1 / C2) |
+|---|---|---|
+| neighbouring planes (first principal angle) | 27–34° | 47–85° |
+| next → now block at a reward | 0.51 | 1.13 / 0.97 |
+| 'now': place/goal ratio, cos(A, −B), R² | 1.82, 0.92, 0.34 | 0.91 / 1.00, 0.98 / 1.00, 0.66 / 0.71 |
+| how fast each plane is rewritten, now / next / next+1 / next+2 | leak α 0.52, 0.36, 0.27, 0.37 (0.50 everywhere untrained) | 1 − z at hold steps, C1: 0.47, 0.30, 0.25, 0.28 |
+| the reward input's weight by plane | onto the drive: +0.04, −0.09, −0.11, −0.44 | onto z, C1: −1.57, −0.93, −0.95, −0.93 |
+| unit wiring: disentanglement (p), shift motif p | 0.45 (0.005), 0.43 | 0.48 / 0.51 (0.005), 0.33 / 0.39 |
+
+**How the conveyor is read, kept, learned and needed** (`run_mechanism.py`; methods 10).
+- **Nets:** the two GRUs and the leaky net.
+- **Results** are `_v2`: `data/results/mechanism_<run>_v2.{npz,json}`.
+  - Figures: `figures/mechanism/2026-10-12_1340_*_v2` for the GRUs, `2026-10-12_1341_*_v2` for
+    the leaky net.
+  - `_v1` (C1 only) and the 1339/1340 runner renders are superseded.
+- **Synthetic gate:** `tests/test_mechanism.py`, 13 tests.
+
+*1. The readout* (node steps after lap 1, about 84,000 per net). Each plane is set to its mean in
+turn:
+
+| | C1 GRU | C2 GRU | leaky |
+|---|---|---|---|
+| KL from the intact policy, 'now' set to its mean | 2.39 | 1.39 | 9.81 |
+| KL, other rank planes (max) | 0.12 | 0.05 | 2.45 for 'next', ≤ 0.06 for the rest |
+| KL, 20 random planes (max) | 0.77 | 0.77 | 0.68 |
+| p(shortest-path move), intact → 'now' ablated | 0.95 → 0.62 | 0.96 → 0.67 | 0.85 → 0.42 |
+| each move's preferred direction in 'now': cosine with its own | 0.996–1.000 | 0.98–1.00 | 0.97–1.00 |
+| value change (sd) with 'now' / next+2 ablated | 0.11 / 0.86 | 0.06 / 0.69 | 0.84 / 0.80 |
+
+- The policy reads its move from the vector in 'now': each move is preferred exactly when the vector
+  points its way.
+- The value reads mostly elsewhere (next+1 and next+2 in the GRUs). This is not interpreted.
+
+*2. What moves 'now' between rewards* (2,000 hold steps; gains in the maze frame):
+
+| term | C1 GRU | C2 GRU | leaky | moves added up | difference of places |
+|---|---|---|---|---|---|
+| 'now' at t−1 (state) | 0.99 | 0.94 | 0.96 | 1 | 1 |
+| previous place (state) | 0.19 | 0.20 | 0.64 | 0 | +1 |
+| current place (input) | −0.56 | −0.51 | −1.02 | 0 | −1 |
+| previous move (input) | −0.27 | −0.35 | −0.50 | −1 | 0 |
+| a step taken, place and move together | −0.74 | −1.01 | −1.50 | −1 | −1 |
+| on the recording: v(t−1), current place, previous place (R²) | 0.94, −0.87, +0.58 (0.89) | 0.92, −0.94, +0.64 (0.88) | 0.88, −1.65, +1.14 (0.87) | 1, −1, +1 | 1, −1, +1 |
+
+- **Carried, not recomputed.** The vector is carried in the state (0.94–0.99), not recomputed from
+  a stored goal. A stored goal would also mix into the fitted 'now' plane and lower its place/goal
+  ratio: the planted one gives 0.50, while the GRUs give 0.91–1.00.
+- **The GRUs keep it from the inputs.** A real step moves their vector by 0.74 and 1.01 of the step.
+  - This is carried mostly by the current place, subtracted at about −0.5, and the last move at about
+    −0.3.
+  - The previous place held in the state adds little (+0.2).
+  - So the mechanism mixes path integration with subtraction of the place, and is neither cleanly.
+  - The single-input sweeps do not add exactly (−0.83 against −0.74 and −0.86 against −1.01). They
+    feed combinations a real step never gives.
+- **The leaky net leans on the difference of places** (+0.64, −1.02) plus the move (−0.50), and
+  overshoots (−1.5 per step).
+- **So, to the user's question**, how the vector is computed:
+  - At each reward the next goal's location, held in the 'next' plane, is brought into 'now', and
+    the current place is subtracted.
+  - The next goal's location is therefore needed, but only until it becomes the current goal.
+  - Between rewards the vector is kept up to date from the current place and the last move.
+
+*3. The learned change in the weights* (final minus step 0):
+
+| | C1 GRU | C2 GRU | leaky |
+|---|---|---|---|
+| ‖ΔW‖ / ‖W0‖, recurrent candidate (leaky: recurrent) | 4.95 | 4.79 | 5.94 |
+| participation ratio: ΔW, W0, Gaussian | 24.8, 63.2, 63.9 | 23.2, 64.7, 63.9 | 13.2, 114.6, 114.9 |
+| share of ‖ΔW‖² on the planes: output, input, both | 0.18, 0.19, 0.086 | 0.20, 0.20, 0.094 | 0.16, 0.09, 0.059 |
+| chance (8/N per side, its square for both) | 0.063, 0.063, 0.004 | 0.063, 0.063, 0.004 | 0.035, 0.035, 0.001 |
+| reset and update gates' recurrent ΔW: output, input share | 0.06, 0.10–0.13 | 0.06, 0.12–0.14 | — |
+| weights-only next → now block: ΔW against W0 | 4.25 against 0.07 | 5.56 against 0.18 | 3.46 against 0.10 |
+
+- The shares have p ≤ 0.001, except the gates' output sides (p 0.34–0.73).
+- **Size and rank.** Learning changed the recurrent weights by about 5× their initial size. The
+  change is lower-rank than random (participation ratio 23–25 for the GRUs and 13 for the leaky
+  net, against 63–115).
+- **On the planes.** The candidate's change is concentrated there: 3× chance on each side and about
+  20× on both.
+- **The gates.** Their changes read the planes (2× chance on the input side) but don't write into
+  them (output side at chance).
+- **The shift is in the connections.** The next → now block is written by learning: 4.3–5.6 in ΔW
+  against 0.07–0.18 at initialisation.
+- **The leaky net's leak rates** slowed its memory planes (α 0.27–0.37) and left 'now' fast (0.52).
+
+*4. Lesions* (604 paired episodes, sampled policy + 1/6 random moves; intact and lesioned identical
+up to the lesion).
+
+(a) One plane set to its mean at the end of lap 1 (the 4th reward): change in the shortest-path rate
+of the next legs (intact 0.67–0.77). Rows are the ablated plane, columns legs +0, +1, +2:
+
+| plane | C1 GRU | C2 GRU | leaky |
+|---|---|---|---|
+| now | −0.12, +0.01, +0.03 | −0.14, −0.03, −0.04 | −0.24, −0.14, −0.16 |
+| next | **−0.23**, −0.13, +0.01 | **−0.28**, −0.15, −0.06 | −0.14, −0.21, −0.21 |
+| next+1 | −0.01, **−0.23**, −0.15 | −0.01, **−0.30**, −0.14 | −0.05, −0.24, −0.21 |
+| next+2 | −0.03, −0.04, **−0.16** | −0.01, −0.02, **−0.20** | −0.02, −0.02, −0.27 |
+| 10 random planes, max \|change\| | ≤ 0.09 | ≤ 0.08 | ≤ 0.08 |
+
+At the 8th reward the GRUs' diagonal is larger: next −0.33 / −0.39, next+1 −0.40 / −0.38, next+2
+−0.32 / −0.27.
+
+(b) A plane set to its mean at every reward from the 4th on. Known legs on a shortest path:
+- intact: 0.78 / 0.79 / 0.67 (C1 / C2 / leaky);
+- matched search level: 0.32–0.34.
+
+| | C1 GRU | C2 GRU | leaky |
+|---|---|---|---|
+| 'next' | 0.39 | 0.35 | 0.30 |
+| 'now' | 0.58 | 0.61 | 0.26 |
+| 5 random planes | 0.58–0.65 | 0.65–0.73 | 0.53–0.60 |
+
+(c) The reward input's column flattened, for the whole episode. Each cell gives known legs, closure
+rate, closure p:
+
+| | C1 GRU | C2 GRU | leaky |
+|---|---|---|---|
+| intact | 0.78, 0.67, < 0.001 | 0.79, 0.77, < 0.001 | 0.67, 0.46, < 0.001 |
+| update gate z | 0.76, 0.58, < 0.001 | 0.78, 0.74, < 0.001 | — |
+| candidate | **0.36, 0.28, 0.92** | **0.37, 0.33, 0.09** | — |
+| reset gate r | 0.74, 0.48, < 0.001 | 0.74, 0.64, < 0.001 | — |
+| drive | — | — | **0.34, 0.28, 0.85** |
+
+Manipulation check: flattening z's reward column raises the 'now' plane's z at reward steps from
+0.31 to 0.40 (C1) and from 0.32 to 0.38 (C2), part of the way to its hold level (0.53, 0.47).
+
+**Reading.**
+1. **The conveyor is causal, in the predicted order.** In the GRUs, wiping rank k at one reward hurts
+   most the leg k − 1 after it, with a smaller spill into the following leg; random planes do nothing
+   comparable.
+   - The effects are partial: −0.2 to −0.4, against −0.35 to −0.45 for a full drop to search level.
+   - Wiping 'next' at every reward removes inference: known legs fall to search level.
+2. **The next goal is added to the vector, not written over it.** Wiping 'now' at the reward hurts
+   the leg that starts there (−0.12 to −0.14). The old 'now' feeds the new one at the reward step:
+   the now → now block there is 1.45 / 1.31.
+3. **The reward switches the conveyor through the candidate, not through the gate.**
+   - The targeted opening of the 'now' gate is real but not needed: flattening it costs 0.01–0.02
+     of known legs and 0.03–0.09 of closure.
+   - Flattening the reward's drive onto the candidate removes inference.
+   - The reset gate's reward drive matters for the closure leg (−0.13 to −0.19), more than for the
+     others.
+4. **The leaky net is a looser version of the same design.**
+   - Its policy reads 'now' (and 'next') as a vector too.
+   - Its lesions spread across legs, because its planes overlap.
+   - Its learned change is the most low-rank of the three.
+   - Flattening its reward drive removes inference.
+
+**Not established.**
+- n = 1 net per condition (two GRUs, one leaky); slip recordings only.
+- The single-input sweeps leave the data.
+- The value's reading of next+1 and next+2 is not interpreted, and the reset gate's role in closure
+  is not explored.
+
+## 2026-10-12 (late afternoon) — is 'now' a vector to the goal, or the next move?
+
+**Question** (user): "is it really 'goal vector' coding, or is it just coding for the immediate next
+action? … where the agent goes north then east, does the vector point north then east, or north-east
+then east?" In this maze a move towards the goal is always on a shortest path, so the next move is
+a coarse function of goal − place. The earlier evidence fits both readings: the place term equal and
+opposite to the goal term, and each move preferred along its own direction.
+
+**Tests** (`now_vector.vector_or_action`; methods 10). Data: slip recordings, steps after lap 1,
+excluding reward steps.
+- **Calibration:** planted 'now' as the vector, as the move made from each step, and as half of
+  each.
+- **Selection:** at a node the move is drawn from a policy that reads 'now', so node-step move
+  effects are upper bounds. Corridor moves are forced, so corridors are free of this.
+
+| | C1 GRU | C2 GRU | leaky | planted vector | planted move | planted half-half |
+|---|---|---|---|---|---|---|
+| north-then-east legs, angle of 'now' at node / corridor / node / corridor (vector 45°, 27°, 0°, 0°; move 90°, 90°, 0°, 0°) | **56°, 36°**, 6°, −9° | **56°, 32°**, 5°, −19° | 52°, 19°, −11°, −37° | 46°, 26°, −1°, 0° | 91°, 92°, −1°, 0° | 64°, 57°, −1°, 0° |
+| its length relative to the middle node (vector 1.41, 1.12, 1, 0.5; move 1, 1, 1, 1) | 1.46, 1.12, 1, 0.50 | 1.46, 1.00, 1, 0.45 | 1.15, 0.92, 1, 0.57 | — | — | — |
+| legs (n; first move east before mapping) | 8,428 (4,557) | 8,253 (4,050) | 7,497 (3,177) | 1,800 | 1,800 | 1,800 |
+| unique R², offset / move, nodes | 0.28 / 0.03 | 0.30 / 0.03 | 0.13 / 0.03 | 0.44 / 0.00 | 0.00 / 0.39 | 0.16 / 0.08 |
+| unique R², offset / move / next choice, corridors | 0.21 / 0.06 / 0.02 | 0.25 / 0.04 / 0.02 | 0.08 / 0.05 / 0.03 | 0.44 / 0.00 / 0.00 | — | 0.16 / — / — |
+| offset effect left with the move controlled, nodes / corridors | 0.81 / 0.85 | 0.81 / 0.89 | 0.76 / 0.83 | 0.99 / 1.00 | 0.02 / 0.02 | 0.66 / 0.70 |
+| magnitude, goal 2 nodes vs 1 node ahead (vector 1, move 0) | 0.31–0.38 | 0.24–0.47 | 0.16–0.72 | 0.96–1.02 | 0.00–0.04 | 0.46–0.51 |
+| samples, nodes / corridors | 50,742 / 79,953 | 50,138 / 80,458 | 57,234 / 79,327 | | | |
+
+The 95% intervals of the leg angles are within ±0.5° for the GRUs and ±1.2° for the leaky net.
+
+**Reading.**
+- **It is a vector to the goal, not the next move.** On a north-then-east leg, the GRUs' 'now'
+  points north-east at the first node (56°), close to the vector's 45° and far from the move's 90°.
+  It points just north of east on the first corridor (32–36°, against 27° and 90°), then east.
+  - Its length falls with the remaining distance as a vector's does (1.46 → 1.12 → 1 → 0.50,
+    against 1.41 → 1.12 → 1 → 0.5).
+  - The mean 'now' for each goal offset keeps the grid's layout instead of collapsing onto 4
+    moves.
+- **It leans a little towards the move.** The 11° tilt at the first node, and a move's unique R² of
+  0.03–0.06 against the offset's 0.21–0.30, put it nearer the pure vector than the half-and-half
+  calibration (64°; 0.16 against 0.08). The tilt at the first node may be partly selection, since the
+  policy chose the move from 'now'. But the corridor steps, which are free of selection, show a move
+  component too (0.04–0.06).
+- **It saturates with distance.** A goal 2 nodes ahead gives only 0.24–0.47 of the extra length a
+  vector would. Up to about 1.4 nodes, the length follows the distance.
+- **The leaky net's 'now'** is a vector too, but noisier and more distorted (R² 0.46 against
+  0.77–0.81).
+
+## 2026-10-12 (evening) — steering the agent through the 'now' plane
+
+**Question** (user): "can we control the actions by specifically moving activity around in the
+vector-containing subspace?"
+
+**Method** (`analysis/steering.py`; methods 10, "Steering").
+- **The write.** A target node is written into 'now' as the net's own mean 'now' for that offset.
+  Only 'now''s coordinates are set, before the policy reads the step, and the edited state is
+  carried on.
+- **When.** Once per episode, at the first node step after lap 1 that is at least 2 steps from the
+  goal.
+- **Targets** are chosen so that their shortest first moves share none with the goal's.
+- **Runs.** 604 held-out episodes per condition, sampled policy with 1/6 random moves, each paired
+  with the intact run.
+- **Synthetic gate:** a planted acting agent reaches the target 1.00 with one write, against 0.28
+  intact and 0.31 for a random plane.
+- **Results:** `steering_<run>_v3`; figure `figures/mechanism/2026-10-12_1501_steering_v3`.
+  - The 1455 and 1456 renders are the same results, with a clipped title and an uncut intact path.
+  - v1 and v2 are superseded.
+
+| | C1 GRU | C2 GRU | leaky |
+|---|---|---|---|
+| **one step, offline:** p(move towards the target), intact / 'now' written / random plane | 0.05 / **0.85** / 0.09 | 0.04 / **0.89** / 0.09 | 0.12 / **0.57** / 0.18 |
+| **closed loop, target reached:** intact | 0.07 [0.05, 0.09] | 0.05 [0.03, 0.07] | 0.20 [0.17, 0.23] |
+| written once | **0.68** [0.65, 0.72] | **0.71** [0.68, 0.75] | **0.62** [0.58, 0.66] |
+| written at every step | 0.71 [0.68, 0.75] | 0.74 [0.70, 0.77] | 0.64 [0.60, 0.68] |
+| random plane, same size | 0.09 [0.07, 0.12] | 0.06 [0.04, 0.08] | 0.23 [0.20, 0.27] |
+| true goal written (control) | 0.03 [0.02, 0.05] | 0.03 [0.02, 0.05] | 0.11 [0.09, 0.14] |
+| first move towards the target, written once (intact) | 0.69 (0.09) | 0.73 (0.07) | 0.63 (0.24) |
+| **fake next goal** written into 'next', target reached after the current goal's reward (intact) | **0.52** (0.06) | **0.58** (0.04) | **0.38** (0.14) |
+| after the target, on to the real goal on a shortest path (written once) | 0.19 [0.16, 0.23] | 0.15 [0.12, 0.19] | 0.12 [0.09, 0.15] |
+| median steps from the target to the real goal (written once; intact legs about 6) | 14 | 15 | 15 |
+
+**Reading.**
+1. **'now' is sufficient to direct the agent.** Writing a target into it sends the agent there:
+   - 85–89% of moves at a single step in the GRUs, against 4–5% intact and 9% for a random plane;
+   - in closed loop, 68–71% of episodes reach the target, against 5–7% intact.
+   - The ceiling is set by the 1/6 random moves.
+2. **The network carries the written vector by itself.** One write works almost as well as
+   rewriting at every step (0.68 against 0.71; 0.71 against 0.74): the network path-integrates the
+   vector it was given, all the way to the target.
+3. **'now' holds the only copy of the current goal.** After the detour, the agent finds the real
+   goal on a shortest path only 15–19% of the time, at or below its first-lap search level
+   (0.32–0.37), and takes a median of 14–15 steps. The goal written over is gone, and the agent
+   searches for it again.
+4. **'next' is loaded at the reward.** A location written into 'next' becomes where the agent goes
+   after the current goal's reward: 52–58% of episodes, against 4–6% intact. This is the conveyor's
+   shift, demonstrated causally.
+5. **The leaky net steers too**, more weakly: one step 0.57, closed loop 0.62, fake next goal 0.38.
+   Writing its own mean pattern for the true goal makes its policy slightly worse offline (0.83 →
+   0.74): its state is noisier than its averages.
+
+**Not established.** The ~30% of steered episodes that miss the target were not analysed (random
+moves, or the written vector decaying). The figure's example is a typical one: steered to the target,
+then a search.
+
+## 2026-10-12 (evening) — is the current goal only in the 'now' vector? Why does its length saturate?
+
+**Questions** (user, after steering):
+- Once the goal is loaded from 'next' into 'now' at the reward, is the vector the only information
+  about it?
+- Is that why the vector's length saturates: "it scales only to the point where it can distinguish
+  between goals falling along the same vector but no larger?"
+
+**Method** (`now_vector.goal_information`, `steering.after_write`; methods 10). Node steps after lap
+1 that are not reward steps, 20,000 per net. Every decoder knows the place.
+- **Gate:**
+  - with no planted copy, the activity without 'now' gives exclusion level (0.28 against 0.29);
+  - a planted second copy is found (0.96);
+  - radial d′ equals d′ around the ring (2.54 and 2.54).
+- **Results:** `goal_information_<run>_v1`; figure `figures/mechanism/2026-10-12_1524_goal_information_v1`.
+
+| | C1 GRU | C2 GRU | leaky |
+|---|---|---|---|
+| current goal decoded (place known): from 'now' | 0.59 | 0.66 | 0.32 |
+| from all activity without 'now' | **0.58** | **0.62** | 0.46 |
+| from all activity | 0.72 | 0.78 | 0.47 |
+| from the other goals alone (exclusion) | 0.34 | 0.33 | 0.24 |
+| after one write into 'now', the activity without 'now' names the real goal, steps 0, 1, 2, 3 | 0.48, **0.24**, 0.17, 0.12 | 0.54, **0.18**, 0.12, 0.08 | 0.39, **0.11**, 0.08, 0.08 |
+| same, intact run | 0.48, 0.47, 0.36, 0.36 | 0.54, 0.59, 0.37, 0.39 | 0.39, 0.39, 0.34, 0.34 |
+| after the write it names the target, step 1 (intact) | 0.19 (0.02) | 0.28 (0.00) | 0.33 (0.06) |
+| d′ in 'now': radial 1 vs 2 nodes, axes / diagonals | 0.73 / 0.92 | 0.88 / 1.00 | 0.58 / 0.81 |
+| d′ around the inner / outer ring | 1.81 / 1.22 | 2.02 / 1.37 | 0.83 / 0.68 |
+| radial pairs told apart from 'now' alone, axes / diagonals | 0.81–0.88 / 0.95–0.96 | 0.83–0.88 / 0.94–0.95 | 0.72–0.80 / 0.83–0.93 |
+| policy p(shortest move) at goal distance 1, 2, 3, 4 nodes | 0.92, 0.93, 0.96, 1.00 | 0.94, 0.94, 0.98, 1.00 | 0.81, 0.82, 0.87, 1.00 |
+
+The intact curve declines too, because the agent reaches that goal and moves on to the next.
+
+**Reading.**
+1. **The vector is the only independent store of the current goal.**
+   - Other activity does carry it: 0.58–0.62 without 'now', against 0.33–0.34 by exclusion.
+   - But that copy is slaved to 'now'. One step after a write it has largely let go of the real goal
+     (0.48 → 0.24 and 0.54 → 0.18, against 0.47 and 0.59 intact) and turns to the target.
+   - So it is recomputed from 'now' at every step, a nonlinear readout of the vector, not memory of
+     its own. That is why the steered agent cannot recover the goal.
+   - Nor is there a linear copy of the goal's coordinates. That would lower 'now''s place/goal
+     ratio, and the ratio is 0.91–1.00.
+2. **The saturation is not "just enough to tell goals apart along a direction".**
+   - The distance along a direction is the least separable dimension of the code: radial d′
+     0.73–1.00, against 1.81–2.02 between neighbouring directions. A vector without saturation has
+     them equal.
+   - Goals one and two nodes away in one direction are still told apart from 'now' alone (81–88%
+     along the axes, 94–96% on the diagonals), but with the least margin in the code.
+   - The policy pays nothing for it: p(shortest move) does not fall with distance (0.92–1.00). It
+     only needs the direction, since any move that closes the distance is on a shortest path.
+   - So the vector is built for direction, with a coarse distance. That fits a readout that needs
+     only direction plus bounded activity, more than discriminability as such.
+   - The outer ring is also more crowded than the inner (1.22–1.37 against 1.81–2.02).
+3. **The leaky net** carries more of the goal outside its fitted 'now' plane (0.46 against 0.32), and
+   that is slaved too (0.39 → 0.11 after a write).
+
+**Not established.**
+- Where the slaved copy lives, and its form: it might be a rectified readout of the vector's
+  components.
+- Whether distance is coded better there than in the plane.
+
+## 2026-10-13 — supervised pilot and C4: results
+
+**Jobs.**
+- Supervised pilot, job 3750203: 112/144 finished.
+  - 32 tasks timed out at 12 h: the DAgger GRU and LSTM runs, at 295–395M of 400M steps. Two of
+    them had already written their models.
+  - The 30 unfinished were resubmitted 2026-10-13 08:09 as job 3763294 (`--time=0-06:00`).
+- C4, job 3750315: 12/12 finished.
+- Figures: `figures/supervised_curves/2026-10-13_0810_supervised_pilot_and_C4_{passive,dagger}`.
+  DAgger is partial there.
+
+**Passive observers, C1 and C2, final** (gate: next-reward accuracy ≥ 0.8 at the step after a reward,
+after lap 1; held-out loops):
+
+| training loops | window | stateful | held-out accuracy | training accuracy |
+|---|---|---|---|---|
+| 35 | 0/12 | 0/12 | 0.24–0.33 | 1.00 |
+| 100 | 1/12 | 2/12 | 0.70–0.84 | 0.99–1.00 |
+| 250 | 12/12 | 12/12 | 0.93–1.00 | 0.99–1.00 |
+| new (605) | 12/12 | 12/12 | 0.97–1.00 | 0.99–1.00 |
+
+**DAgger, C1 and C2** (the RL gate; GRU and LSTM provisional at 295–395M, leaky final):
+
+| training loops | gate | known legs on a shortest path | closure, against matched search | first pass |
+|---|---|---|---|---|
+| 35 | 0/12 | 0.60–0.72 (training 1.00) | 0.48–0.78 against 0.34–0.41 | — |
+| 100 | **12/12** | 0.93–0.98 | 0.81–0.98 against 0.37–0.41 | 15M (GRU, LSTM), 45–55M (leaky) |
+| 250 | 12/12 | 1.00 | 0.95–1.00 | 15–20M; 50–55M |
+| new | 12/12 | 1.00 | 0.93–1.00 | 15–25M; 70–90M |
+
+**C4, ABC/AB on the 8-node maze, all 112 training loops, final:**
+
+| | gate | held-out accuracy | AB / ABC |
+|---|---|---|---|
+| window | **6/6** | 0.94–0.97 | 0.93–0.96 / 0.95–0.99 |
+| stateful | **5/6** | 0.78–0.92 | 0.61–0.89 / 0.93–0.97 |
+
+The stateful GRU s3 fails at 0.78, with AB at 0.61. AB has 22 training and 6 held-out loops.
+
+**Correction (2026-10-13, evening).** This gate pools the two periods. Asking each period to pass
+alone (≥ 0.8), 8/12 pass: window 6/6, stateful 2/6. The stateful leaky s2 (AB 0.796), leaky s3
+(0.78) and LSTM s3 (0.664) pass only pooled.
+
+**Reading.**
+1. **DAgger lowers the loops needed below RL's.** It generalises from 100 training loops in 12/12
+   runs, where RL managed 0/8 and the passive observers 3/24. GRU and LSTM first pass at about 15M
+   steps, against RL's 135–240M at 250 loops.
+   - The leaky cell passes in every DAgger run from 100 loops, where RL could not train it at 128
+     units.
+   - At 35 loops DAgger is partial: closure is well above matched search, but known legs stay below
+     0.8.
+2. **The passive observers' threshold** stays between 100 and 250 loops, like RL's.
+3. **C4 is viable supervised.** Passive observers generalise from ABC/AB's 112 training loops (11/12).
+   AB is the weaker period in the stateful arm. Per the plan, the next step is the C4 design: DAgger
+   on C4, and the 8-node AB/ABCD condition.
+
+## 2026-10-13 — does the objective decide the code? Location in the observers, vector in the agents
+
+**Hypothesis** (user): "as the supervised network doesn't have to convert its memory of a goal to an
+action sequence, it won't convert the 'next' map into a goal vector in the 'now' subspace (it just
+has to output a one-hot of the goal location directly right?)"
+
+**Method** (`analysis/objective.py`; methods 10, "Does the objective decide the code?").
+- **Nets:** C1, all 605 loops: RL GRU s2, and for each supervised arm GRU s2, GRU s3 and leaky s2.
+- **Recordings.** RL and DAgger act on the 151 held-out loops × 4 episodes. The passive observers
+  watch the full-knowledge oracle there, as in training.
+- **Faithfulness check.** The observers' next-reward accuracy on these recordings is 0.971–0.999,
+  within 0.003 of their training-time held-out tests.
+- **Gate:** planted location and vector codes separate on every measure; a map fills 2 dimensions
+  (0.99) and a one-hot does not (0.32).
+- **Results:** `objective_<run>_v1`; figure `figures/mechanism/2026-10-13_0911_objective_v1`.
+
+| arm (output) | net | 'now' place/goal ratio, cos(A, −B) | unique R², vector / location | 'now' moving with the place | goal code in 2 dims (participation ratio) | output reads 'now': KL (others) | output accuracy, intact → 'now' ablated |
+|---|---|---|---|---|---|---|---|
+| RL (moves) | GRU s2 | 0.91, +0.98 | 0.29 / 0.01 | 0.99 | 0.74 (3.2) | 2.35 (≤ 0.12) | 0.93 → 0.58 |
+| DAgger (moves) | GRU s2 | 0.51, +1.00 | 0.16 / 0.10 | 0.72 | 0.93 (2.3) | 1.00 (≤ 0.01) | 0.99 → 0.53 |
+| | GRU s3 | 0.53, +1.00 | 0.18 / 0.09 | 0.71 | 0.89 (2.5) | 0.78 (≤ 0.01) | 0.99 → 0.60 |
+| | leaky s2 | 0.61, +0.98 | 0.25 / 0.04 | 0.76 | 0.94 (2.2) | 3.56 (≤ 0.20) | 0.98 → 0.23 |
+| stateful (next-reward location) | GRU s2 | 0.22, −0.84 | 0.00 / 0.25 | 0.14 | **0.32 (7.7)** | 0.93 (0.00) | 1.00 → 0.86 |
+| | GRU s3 | 0.26, −0.43 | 0.00 / 0.08 | 0.20 | **0.32 (7.6)** | 0.67 (0.00) | 1.00 → 0.83 |
+| | leaky s2 | 0.30, −0.99 | 0.01 / 0.44 | 0.09 | **0.40 (6.7)** | 3.49 (0.00) | 1.00 → 0.64 |
+| window (next-reward location) | GRU s2 | 0.20, −0.99 | 0.00 / 0.24 | 0.17 | **0.31 (7.8)** | 0.30 (≤ 0.01) | 0.96 → 0.86 |
+| | GRU s3 | 0.15, −0.93 | 0.00 / 0.17 | 0.17 | **0.33 (7.7)** | 0.32 (≤ 0.01) | 0.96 → 0.84 |
+| | leaky s2 | 0.37, −0.96 | 0.00 / 0.13 | 0.18 | **0.38 (6.8)** | 1.00 (≤ 0.06) | 0.96 → 0.74 |
+
+Reference values:
+- cos(A, −B): positive means the place is subtracted, as in a vector.
+- Goal code in 2 dimensions: 0.99 for a planted map, 0.32 for a planted one-hot.
+
+**Reading.**
+1. **The output decides the code, as hypothesised.**
+   - The nets that output moves hold 'now' as a vector to the goal: RL fully; DAgger mostly, with a
+     location part (it moves with the place at 0.71–0.76).
+   - The observers that output where the next reward will be hold the goal's location. Its unique
+     vector variance is 0.00, its place term is small and of the wrong sign, and it barely moves with
+     the place (0.09–0.20).
+2. **The observers' location is close to a one-hot.** Only 0.31–0.40 of their 'now' goal code lies in
+   two dimensions (participation ratio 6.7–7.8), the planted one-hot's level. So they keep the goal
+   as an identity, not a position on a map.
+   - Blanking the 2D 'now' plane therefore costs them only part of their accuracy (→ 0.64–0.86).
+     Most of a one-hot lies outside any 2D plane.
+   - The agents' goal codes are maps (0.74–0.94 in 2 dimensions).
+3. **DAgger sits between RL and the observers.** It acts, so it uses a vector, but its teacher labels
+   every step. It holds a map-like code (0.89–0.94 in 2 dims) that is part vector, part location.
+   - One reading: dense move labels let it recompute the move from where the goal is each step,
+     where RL must carry the direction.
+4. **Every output reads 'now'** (KL for 'now' ≫ the other planes). The current goal sits in the 'now'
+   plane whatever the code.
+
+**Not established.**
+- n = 3 nets per arm, C1 only.
+- The observers see the full-knowledge oracle, whose heading already points at the goal.
+- Whether the observers' 'next' planes are one-hot too (their next+2 planes have no maze map, p
+  0.91–1.00).
+
+## 2026-10-13 (afternoon) — supervised pilot complete
+
+- Job 3763294 finished the 30 DAgger runs that had timed out. All 144 pilot runs and the 12 C4 runs
+  are complete (`--unfinished` is empty for both runs files).
+- The final DAgger results match the provisional ones of the morning entry. Known legs on a shortest
+  path, and closure against matched search:
+
+| training loops | gate | known legs | closure (matched search) | rewards/100 |
+|---|---|---|---|---|
+| 35 | 0/12 | 0.60–0.75 | 0.48–0.75 (0.34–0.43) | 11.4–15.3 |
+| 100 | 12/12 | 0.93–0.97 | 0.81–0.96 (0.37–0.43) | 21.9–23.4 |
+| 250 | 12/12 | 1.00 | 0.95–0.99 (0.38–0.44) | 24.0–24.5 |
+| new | 12/12 | 1.00 | 0.93–1.00 (0.37–0.42) | 24.1–24.5 |
+
+- Final figures: `figures/supervised_curves/2026-10-13_1523_supervised_pilot_final_{passive,dagger}`.
+  The 0810 renders are partial and superseded.
+
+## 2026-10-13 (evening) — C4 (ABC/AB) with DAgger, and RL as the control: submitted
+
+**Why.** Is supervised DAgger viable for ABC/AB? The pilot says probably:
+- DAgger generalises in ABCD from 100 training loops (12/12), where RL needs 250 (0/8 at 100, 7/8 at
+  250). At 35 loops it does not (0/12; known legs 0.60–0.75).
+- The passive observers pass C4 from its 112 loops, though in ABCD they needed 250. So C4 is easier
+  per loop. They pass 11/12 pooled, but 8/12 on each period alone (correction above): AB, with 22
+  training loops, is the weak period.
+- DAgger holds 'now' mostly as a vector, as RL does, so it is the better arm for item 27 in nets
+  that act.
+
+**Runs** (decisions: user, 2026-10-13). Wave 8, `sbatch/runs_wave8_C4_dagger_rl.txt`, job 3764582
+(`--time 0-12:00`), submitted 15:51. All 18 started at once, and each logged its step-0 score
+(known legs 0.16–0.17, chance). About 420 CPU-hours.
+
+| arm | cells | training loops | seeds | runs |
+|---|---|---|---|---|
+| DAgger | GRU, LSTM, leaky | level 35: 57 (all 22 AB + 35 ABC); level new: 112 (22 + 90) | 2, 3 | 12 |
+| RL, the control | GRU, LSTM, leaky | level new: 112 | 2, 3 | 6 |
+
+All run 4e8 steps with backprop 64, RL's best chance: in the capacity pilot it sped up the gated
+cells and gave the first ungated pass.
+
+**Gate by period.** For mixed-period records (C3, C4), `evaluate.score_agent` now also scores each
+period's episodes alone (`by_period`), for RL and DAgger alike.
+- Pooled scores are bit-identical to before, checked on C1 and C4 belief-oracle records (256
+  held-out episodes each). Single-period records get no `by_period`.
+- The belief oracle passes in each period of C4 (119 AB and 137 ABC episodes):
+
+| period | legs | known legs on a shortest path | closure (matched search) | p |
+|---|---|---|---|---|
+| AB | 10,440 | 1.00 | 1.00 (0.42) | 0.0005 |
+| ABC | 11,455 | 1.00 | 1.00 (0.35) | 0.0005 |
+
+**Checks.**
+- Smoke tests: DAgger C4 GRU and RL C4 GRU, both with backprop 64, train and score. `by_period` holds
+  AB and ABC, whose legs add up to the pooled count (`test_c4_dagger_gate_splits_by_period`,
+  `test_c4_gate_splits_by_period`).
+- Both curve figures draw on C4. The two-period row header ran into the next panels; it is now one
+  short line ("22 + 90 training loops (AB + ABC), 6 + 22 held-out").
+- 18 distinct run ids, no existing folders, `--unfinished` 0–17. Quick suite: 120 passed.
+
+**What would count.**
+- DAgger passing C4 on each period at 112 loops (and perhaps at 57) makes ABC/AB workable for item 27
+  in nets that act.
+- RL at 112 loops is expected to fail, since the gated cells needed 250 ABCD loops; a pass would be
+  news.
+
+## 2026-10-13 (evening, later) — decisions, wave 8 first look, handoff
+
+**Decisions** (user, 2026-10-13):
+- A mixed-period net passes only when every period passes on its own. The pooled gate is reported
+  beside it. The C4 observers' count is therefore 8/12, not 11/12.
+- First next step: shore up item 29, with the untrained baseline, the lag code, and replication
+  beyond one net per condition.
+- The approved plan's full grid, 600 RL, 640 supervised and 120 energy runs at 10 seeds, is
+  superseded. Seeds are added only for the nets behind final claims.
+- Commit and push the work since 2026-10-02.
+
+**Code.** `evaluate.passes(score)` applies the rule; observers' history rows carry only an accuracy
+per period, which it reads against `GATE_ACCURACY`, now kept in `evaluate`. `animate.milestones`
+finds the first pass with it. Test: `test_gate.py::test_a_mix_of_periods_passes_only_period_by_period`.
+
+**Wave 8, first look**, 16:25, at 15–25M of 400M steps; provisional. Pass period by period, with
+known legs on a shortest path for AB and then ABC:
+
+| arm, training loops | GRU | LSTM | leaky |
+|---|---|---|---|
+| DAgger, 112 | 2/2: 0.93–0.97, 0.93–0.94 | 2/2: 0.94, 0.92–0.93 | 1/2: 0.80, 0.80–0.82 |
+| DAgger, 57 | 2/2: 0.89–0.94, 0.81–0.86 | 2/2: 0.86–0.90, 0.83–0.88 | 0/2: 0.72–0.75, 0.78–0.80 |
+| RL, 112 | 0/2: 0.44–0.59, 0.51–0.60 | 0/2: 0.43–0.52, 0.50–0.56 | 0/2: 0.43–0.46, 0.46–0.53 |
+
+DAgger generalises on C4 within 10–15M steps, even from 57 training loops, where in ABCD it failed
+at 35. RL at 112 loops is where expected so early.
+
+**Handoff.** `docs/HANDOFF_2026-10-13.md` supersedes `docs/HANDOFF.md`, which is kept.

@@ -1,0 +1,18 @@
+train_supervised --objective dagger --condition C4 --cell gru --level 35 --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_supervised --objective dagger --condition C4 --cell gru --level 35 --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_supervised --objective dagger --condition C4 --cell gru --level new --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_supervised --objective dagger --condition C4 --cell gru --level new --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_supervised --objective dagger --condition C4 --cell lstm --level 35 --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_supervised --objective dagger --condition C4 --cell lstm --level 35 --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_supervised --objective dagger --condition C4 --cell lstm --level new --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_supervised --objective dagger --condition C4 --cell lstm --level new --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_supervised --objective dagger --condition C4 --cell leaky --level 35 --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_supervised --objective dagger --condition C4 --cell leaky --level 35 --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_supervised --objective dagger --condition C4 --cell leaky --level new --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_supervised --objective dagger --condition C4 --cell leaky --level new --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C4 --cell gru --level new --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C4 --cell gru --level new --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C4 --cell lstm --level new --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C4 --cell lstm --level new --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C4 --cell leaky --level new --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C4 --cell leaky --level new --seed 3 --total_steps 4e+08 --resume --bptt 64

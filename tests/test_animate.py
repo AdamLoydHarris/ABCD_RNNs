@@ -6,7 +6,8 @@ Created on Thu Oct 01 2026
 
 The animation shows what the network sees, no more: goals count as found from the step after
 their first reward, the trail is the last 8 input places, and the target is the recorded one.
-Milestones follow the run's history; untested decoding is refused.
+Milestones follow the run's history; untested decoding is refused. The rank-subspace animation is
+fitted on a rollout with every episode of the animated loop left out.
 """
 import json
 import numpy as np
@@ -15,6 +16,8 @@ import torch
 
 from taskspace_rnns import animate as A
 from taskspace_rnns.analysis.features import input_place
+from taskspace_rnns.analysis import rank_subspaces as R
+from taskspace_rnns.analysis.synthetic import planted_behaviour, plant_rank_code
 from taskspace_rnns.train_a2c import parse_args, train
 
 
@@ -63,3 +66,29 @@ def test_render_writes_a_file(short_run, tmp_path):
 def test_decoded_memory_refused_until_enabled(short_run):
     with pytest.raises(NotImplementedError):
         A.plot_held_out_animation(short_run, decoded=True, n_steps=10)
+
+
+def test_fit_mask_leaves_the_animated_loop_out():
+    record, _ = planted_behaviour('C1', n_loops=6, n_episodes=4)
+    held = record['loop_id'][0]
+    mask = A.fit_mask(record, 'mid', held)
+    assert not mask[:, record['loop_id'] == held].any()
+    others = record['loop_id'] != held
+    assert (mask[:, others] == R.leg_window_mask(record, 'mid')[:, others]).all()
+
+
+def test_rank_subspace_animation_renders(short_run, tmp_path):
+    record, maze = planted_behaviour('C1', n_loops=20, n_episodes=4)
+    out = tmp_path / 'clip.gif'
+    for keep_place in (False, True):
+        out = tmp_path / f'clip_{keep_place}.gif'
+        A.plot_rank_subspace_animation(short_run, dict(record, h=plant_rank_code(record, maze)),
+                                       keep_place=keep_place, out_path=out, n_steps=10)
+        assert out.exists() and out.stat().st_size > 0
+
+
+def test_leg_running_mean_resets_after_each_reward():
+    points = np.arange(12, dtype=float).reshape(6, 1, 2)          # 6 steps, 1 rank, 2D
+    reward = np.array([0, 1, 0, 0, 1, 0])                         # legs: steps 0-1, 2-4, 5
+    got = A.leg_running_mean(points, reward)[:, 0, 0]
+    assert np.allclose(got, [0, 1, 4, 5, 6, 10])                  # x values 0, 2 | 4, 6, 8 | 10

@@ -17,6 +17,11 @@ Measured 2026-10-02 (spatial conveyor): first angles 70-89 deg, off-diagonal VAF
 Procrustes p <= 0.001 at every rank; logistic accuracy 0.23-0.52 (chance 0.11), cross-rank 0.09
 vs non-goal 0.08; bottleneck M fits the maze (median p 0.002). Before place was removed ahead of
 the regression, the place-only code gave a maze map at rank 0 (p = 0.001); now p >= 0.42.
+
+Leg windows and place kept (2026-10-02, evening). With place kept, the spatial conveyor has maps at
+every rank in every window, but so does place alone at the rank it predicts: 'now' late in a leg
+(p 0.002). Place-kept results therefore carry that place-code map as their reference. With place
+removed mid-leg, the conveyor keeps all four maps (disparity 0.00) and place alone makes none.
 """
 import numpy as np
 import pytest
@@ -120,3 +125,105 @@ def test_place_only_decodes_nothing(behaviour, codes, decoder):
     out = run(behaviour, codes, 'place', decoder)
     acc = out['residual']['accuracy'] if decoder == 'logistic' else out['accuracy']
     assert acc.max() < 0.2, acc
+
+
+# ── leg windows and place handling ────────────────────────────────────────────
+def maps_p(record, maze, h, mask, remove_place):
+    kappa = R.rank_geometry(dict(record, h=h), maze, mask, remove_place=remove_place)['kappa']
+    return [R.map_procrustes(kappa[k], maze, n_perm=2000)['p'] for k in range(4)]
+
+
+def test_windows_partition_the_legs(behaviour):
+    record, _, _ = behaviour
+    leg, phase, valid = F.leg_and_phase(record)
+    after_lap = valid & (leg >= record['periods'][None, :])
+    masks = [R.leg_window_mask(record, w) for w in R.WINDOWS]
+    assert (sum(m.astype(int) for m in masks) == after_lap).all()            # disjoint, and cover
+    assert (R.late_leg_mask(record) == (after_lap & (phase >= 2 / 3))).all()  # the first runs' mask
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize('window', ['early', 'mid', 'late'])
+def test_place_kept_conveyor_has_every_map(behaviour, codes, window):
+    record, maze, _ = behaviour
+    p = maps_p(record, maze, codes['spatial'], R.leg_window_mask(record, window), remove_place=False)
+    assert max(p) < MAP_P, p
+
+
+@pytest.mark.slow
+def test_place_kept_place_code_makes_a_false_now_map(behaviour, codes):
+    """Why place-kept results carry the place-code reference: place alone draws the maze at 'now'"""
+    record, maze, mask = behaviour
+    p = maps_p(record, maze, codes['place'], mask, remove_place=False)
+    assert p[0] < MAP_P, p
+
+
+@pytest.mark.slow
+def test_place_removed_mid_window(behaviour, codes):
+    record, maze, _ = behaviour
+    mid = R.leg_window_mask(record, 'mid')
+    assert max(maps_p(record, maze, codes['spatial'], mid, True)) < MAP_P
+    assert min(maps_p(record, maze, codes['place'], mid, True)) > MAP_P
+
+
+def test_place_kept_is_place_part_plus_rest(behaviour, codes):
+    """Rank vectors are linear in h: with place kept they are the place part's plus the rest's"""
+    record, maze, mask = behaviour
+    r = dict(record, h=codes['spatial'])
+    kept = R.rank_vectors(r, maze, mask, remove_place=False)
+    part = R.rank_vectors(dict(record, h=R.place_part(r, maze, mask)), maze, mask, remove_place=False)
+    rest = R.rank_vectors(r, maze, mask, remove_place=True)
+    for k in kept:
+        assert np.allclose(kept[k], part[k] + rest[k], atol=1e-5), k
+
+
+@pytest.mark.slow
+def test_place_part_carries_the_place_codes_now_map(behaviour, codes):
+    """Late in a leg, the place code's false 'now' map is all place part, and the rest has none"""
+    record, maze, mask = behaviour
+    r = dict(record, h=codes['place'])
+    assert maps_p(record, maze, R.place_part(r, maze, mask), mask, False)[0] < MAP_P
+    assert maps_p(record, maze, codes['place'], mask, True)[0] > MAP_P
+
+
+@pytest.mark.slow
+def test_bottleneck_on_raw_activity(behaviour, codes):
+    record, maze, mask = behaviour
+    out = R.decode_bottleneck(dict(record, h=codes['spatial']), maze, mask, n_folds=3, n_ensemble=1,
+                              remove_place=False)
+    assert out['accuracy'].min() > 0.2, out['accuracy']
+
+
+# ── projecting new activity (the rank-subspace animation) ─────────────────────
+def test_similarity_recovers_a_known_transform():
+    rng = np.random.default_rng(0)
+    A = rng.standard_normal((9, 2))
+    reflect_rotate = np.array([[0.0, 1.0], [1.0, 0.0]]) @ np.array([[0.6, -0.8], [0.8, 0.6]])
+    B = 2.5 * A @ reflect_rotate + np.array([3.0, -1.0])
+    assert np.allclose(R.apply_similarity(R.similarity(A, B), A), B)
+
+
+@pytest.mark.slow
+def test_projection_lands_on_its_goal(behaviour, codes):
+    """Fit with one loop left out, place removed or kept; that loop's mid-leg activity lands on its
+    goals' nodes. Place kept is checked on the conveyor without its place term: a place code made of
+    random vectors, kept in, distorts the planes of the ranks place predicts (map error up to 1.4),
+    which says nothing about the pipeline (the nets' own place code is itself a maze map).
+    Measured 2026-10-03: place removed 0.56-0.66 for ranks now..next+1 (chance 0.11; next+2's
+    planted gain is the weakest, 0.18), maps within 0.20 of the maze's nodes, which are 2 apart;
+    place kept, no place term, 0.57-0.80 and within 0.11."""
+    record, maze, _ = behaviour
+    held = record['loop_id'][0]
+    mid = R.leg_window_mask(record, 'mid')
+    test = mid & (record['loop_id'] == held)[None, :]
+    labels = np.stack([c[test] for c in R.ahead_columns(record)], axis=1)
+    for remove_place, name, h in ((True, 'removed', codes['spatial']),
+                                  (False, 'raw', plant_rank_code(record, maze, place_gain=0))):
+        r = dict(record, h=h)
+        fit = R.fit_projection(r, maze, mid & (record['loop_id'] != held)[None, :], remove_place=remove_place)
+        points = R.project(fit, r['h'][test], F.input_place(record)[test])[name]
+        for k, rk in enumerate(fit['ranks']):
+            assert np.abs(rk['map'] - R.maze_xy(maze)).max() < 0.3
+            nearest = np.linalg.norm(points[:, k, None] - rk['map'][None], axis=2).argmin(1)
+            if k < 3:
+                assert np.mean(nearest == labels[:, k]) > 0.4, (name, k)
