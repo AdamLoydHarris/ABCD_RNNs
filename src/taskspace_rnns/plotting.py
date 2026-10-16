@@ -13,6 +13,9 @@ Arial 8 pt, no top/right spines, named palettes, saved without auto-cropping.
                            with first-lap legs as the memorisation signature (also the DAgger arm)
     plot_passive_curves    the passive supervised observers: next-reward accuracy after a reward,
                            held-out vs training loops, one row per arm x condition, one column per level
+    plot_period_curves     each period of a mixed condition (C3, C4) on its own, beside single-period
+                           rows, one column per period for each metric, steps on a log axis
+    plot_pass_rates        the share of nets passing each period against that period's training loops
     plot_connectivity      one network's connectivity in the rank basis (run_connectivity.py)
     plot_rank_subspaces    Xie et al. 2022-style goal-rank subspaces, map fits and rank decoders
                            of one rollout, one leg window and place handling (run_rank_subspaces.py)
@@ -298,10 +301,15 @@ def plot_passive_curves(run_dirs, out_path=None):
     levels = sorted({level for g in groups.values() for level in g}, key=by_level)
     fig, axes = plt.subplots(len(rows), len(levels), figsize=(1.9 * len(levels) + 0.9, 1.8 * len(rows) + 1.0),
                              squeeze=False, sharex=True, sharey=True)
+    shown = {}                                  # the loop counts last titled in each column
     for i, key in enumerate(rows):
+        labelled = False
         for j, level in enumerate(levels):
             ax = axes[i, j]
             dirs = groups[key].get(level, [])
+            if not dirs:
+                ax.set_visible(False)
+                continue
             for d in dirs:
                 hist = load_history(d)
                 steps = np.array([r['steps'] for r in hist]) / 1e6
@@ -312,13 +320,19 @@ def plot_passive_curves(run_dirs, out_path=None):
                        lw=0.6, ls=':')
             ax.axhline(GATE_ACCURACY, color=NEUTRAL['reference'], lw=0.6, ls='--')
             ax.set_ylim(0, 1)
-            if i == 0 and dirs:
-                ax.set_title(f'level {level}\n{loop_counts_title(task_counts(run_args(dirs[0])))}')
-            if j == 0:
+            title = f'level {level}\n{loop_counts_title(task_counts(run_args(dirs[0])))}'
+            if shown.get(j) != title:           # a row with other loop counts (e.g. C4) gets its own
+                ax.set_title(title)
+                shown[j] = title
+            if not labelled:
                 ax.set_ylabel(f'{key[0]}, {key[1]}\nnext-reward accuracy')
-            if i == len(rows) - 1:
-                ax.set_xlabel('network steps (millions)')
+                ax.tick_params(labelleft=True)
+                labelled = True
             ax.tick_params(labelbottom=True)
+    for j in range(len(levels)):
+        visible = [i for i in range(len(rows)) if axes[i, j].get_visible()]
+        if visible:
+            axes[visible[-1], j].set_xlabel('network steps (millions)')
     n_done = sum((Path(d) / 'model.pt').exists() for d in run_dirs)
     handles = [plt.Line2D([], [], color=c, lw=1.2, label=cell) for cell, c in CELL_COLORS.items()
                if any(run_cell(d) == cell for d in run_dirs)]
@@ -328,7 +342,269 @@ def plot_passive_curves(run_dirs, out_path=None):
     fig.suptitle(f'passive supervised observers: {len(run_dirs)} runs ({n_done} finished); chance 1/nodes dotted, '
                  f'gate {GATE_ACCURACY} dashed', fontsize=8)
     fig.subplots_adjust(left=0.1, right=0.99, bottom=0.4 / len(rows) + 0.05, top=1 - 0.5 / len(rows),
-                        wspace=0.25, hspace=0.45)
+                        wspace=0.25, hspace=0.7)
+    if out_path is not None:
+        save(fig, out_path)
+    return fig
+
+
+# ── each period on its own ────────────────────────────────────────────────────
+ARMS = ('window', 'stateful', 'dagger', 'rl')
+# loop lengths AB, ABC, ABCD; GridMaze ordered ramp (maze 1 / maze 2 / rooms)
+PERIOD_COLORS = {2: '#7000A0', 3: '#C04070', 4: '#F09040'}
+AGENT_PANELS = [('known_shortest', 'known legs on\nshortest path', ('test', 'train')),
+                ('closure_advantage', 'closure - matched\nsearch, held-out', ('test',)),
+                ('reward_per_100', 'rewards /\n100 steps', ('test', 'train'))]
+OBSERVER_PANELS = [('accuracy', 'next-reward accuracy', ('test', 'train'))]
+
+
+def run_arm(args):
+    """'rl' for an A2C agent, else the supervised objective"""
+    return args.get('objective') or 'rl'
+
+
+def by_period(score, periods):
+    """{period: score}: a mixed condition's own scores, or the whole score of a single period"""
+    if 'by_period' in score:
+        return {int(p): s for p, s in score['by_period'].items()}
+    return {periods[0]: score}
+
+
+def metric(score, name):
+    if name == 'closure_advantage':
+        return score['closure_shortest'] - score['matched_search_shortest']
+    return score[name]
+
+
+def first_pass(rows):
+    """Steps of a run's first test that passes, every period on its own (evaluate.passes); None if
+    it never does"""
+    from taskspace_rnns.evaluate import passes
+    return next((r['steps'] for r in rows if passes(r['test'])), None)
+
+
+def oracle_ceiling(condition, period, n_steps=320, n_envs=1024, seed=0):
+    """Noiseless-oracle rewards per 100 steps on one period's held-out loops. Each period's loops are
+    split on their own, so a single-period task set holds the mixed condition's held-out loops"""
+    from taskspace_rnns.evaluate import oracle_reward_per_100
+    from taskspace_rnns.maze_env import build_maze, MazeEnv
+    from taskspace_rnns.tasks import CONDITIONS, make_task_set, sample_tasks
+    maze = build_maze(CONDITIONS[condition]['maze'])
+    env = MazeEnv(maze, n_envs, seed=seed)
+    goals, periods = sample_tasks(make_task_set(maze, (period,)), 'test', n_envs, maze, env.rng)
+    return oracle_reward_per_100(env, goals, periods, n_steps)
+
+
+def log_steps(ax, top):
+    """Steps in millions on a symlog axis: linear up to 0.1M, so that step 0 shows, log above"""
+    ax.set_xscale('symlog', linthresh=0.1, linscale=0.5)
+    ticks = [t for t in (0, 0.1, 1, 10, 100) if t <= top]
+    ax.set_xticks(ticks, [f'{t:g}' for t in ticks])
+    ax.set_xlim(0, top)
+
+
+def plot_period_curves(run_dirs, out_path=None):
+    """
+    Each period of a mixed condition on its own (C3, C4), beside single-period rows to compare. One
+    row per arm x condition x level x variant; for each metric one column per period, titled with
+    that period's training and held-out loops (a single-period row fills the first of each pair).
+    Agents (RL, DAgger): known legs on a shortest path, closure minus matched search on held-out
+    loops, and rewards per 100 steps against the period's noiseless oracle. Observers: next-reward
+    accuracy, with chance at 1 / nodes. Colour = cell; held-out loops solid, training loops pale; a
+    dot marks each net's first pass, every period passing its own gate (evaluate.passes). Steps on
+    a symlog axis. The runs are all agents or all observers. Returns the figure.
+    """
+    from taskspace_rnns.evaluate import GATE_ACCURACY, LATE
+    from taskspace_rnns.maze_env import build_maze
+    from taskspace_rnns.tasks import CONDITIONS
+    setup_style()
+    args = {d: run_args(d) for d in run_dirs}
+    observers = all(run_arm(a) in PASSIVE_ARMS for a in args.values())
+    panels = OBSERVER_PANELS if observers else AGENT_PANELS
+    periods_of = lambda condition: sorted(CONDITIONS[condition]['periods'])
+    groups = {}
+    for d in sorted(run_dirs):
+        a = args[d]
+        groups.setdefault((run_arm(a), a['condition'], a['level'], *variant(a)), []).append(d)
+    # by arm, mixed conditions before single ones, then by level and variant
+    keys = sorted(groups, key=lambda k: (ARMS.index(k[0]), -len(periods_of(k[1])), k[1], by_level(k[2]), k[3], k[4]))
+    slots = max(len(periods_of(k[1])) for k in keys)
+    top = max(a['total_steps'] for a in args.values()) / 1e6
+    height, width = 1.8 * len(keys) + 1.6, max(1.75 * len(panels) * slots + 0.9, 7.0)
+    fig, axes = plt.subplots(len(keys), len(panels) * slots, figsize=(width, height), squeeze=False, sharex=True)
+
+    for row, key in enumerate(keys):
+        dirs, periods = groups[key], periods_of(key[1])
+        a0 = args[dirs[0]]
+        counts = task_counts(a0)
+        ceilings = {} if observers else {P: oracle_ceiling(key[1], P, a0['episode_len']) for P in periods}
+        reached = []
+        for d in dirs:
+            hist, color = load_history(d), CELL_COLORS[args[d]['cell']]
+            steps = np.array([r['steps'] for r in hist]) / 1e6
+            reached.append(steps[-1])
+            first = first_pass(hist)
+            for m, (name, _, splits) in enumerate(panels):
+                for i, P in enumerate(periods):
+                    ax = axes[row, m * slots + i]
+                    for split in splits:
+                        ax.plot(steps, [metric(by_period(r[split], periods)[P], name) for r in hist],
+                                color=color, lw=0.8, alpha=0.9 if split == 'test' else 0.3)
+                    if m == 0 and first is not None:
+                        at = next(r for r in hist if r['steps'] == first)
+                        ax.plot(first / 1e6, metric(by_period(at['test'], periods)[P], name), 'o', color=color,
+                                ms=3, zorder=3)
+        for m, (name, label, _) in enumerate(panels):
+            for i in range(slots):
+                ax = axes[row, m * slots + i]
+                if i >= len(periods):
+                    ax.set_visible(False)
+                    continue
+                P = periods[i]                   # the loop counts once per row, on the first metric
+                ax.set_title(f"{'ABCDE'[:P]}: {counts[P][0]} training, {counts[P][1]} held-out" if m == 0
+                             else 'ABCDE'[:P], loc='left')
+                if name in ('known_shortest', 'accuracy'):
+                    ax.axhline(GATE_ACCURACY if observers else GATE_SHORTEST, color=NEUTRAL['reference'],
+                               lw=0.6, ls='--')
+                    ax.set_ylim(0, 1.02)
+                if name == 'accuracy':
+                    ax.axhline(1 / build_maze(CONDITIONS[key[1]]['maze'])['n_nodes'], color=NEUTRAL['reference'],
+                               lw=0.6, ls=':')
+                if name == 'closure_advantage':
+                    ax.axhline(0, color=NEUTRAL['reference'], lw=0.6, ls='--')
+                if name == 'reward_per_100':
+                    ax.axhline(ceilings[P], color=NEUTRAL['ceiling'], lw=0.6, ls='--')
+                ax.set_ylabel(label if i == 0 else '')
+                ax.axvspan(LATE * top, top, color=NEUTRAL['maze'], alpha=0.2, lw=0, zorder=0)
+                log_steps(ax, top)
+                ax.tick_params(labelbottom=True)
+        n_done = sum((Path(d) / 'model.pt').exists() for d in dirs)
+        extra = (f', H {key[3]}' if key[3] != 128 else '') + (f', backprop {key[4]}' if key[4] != a0['rollout_len'] else '')
+        progress = '' if n_done == len(dirs) else f', at {min(reached):.0f}-{max(reached):.0f}M steps'
+        axes[row, 0].text(0, 1.32, f"{ARM_NAMES[key[0]]}, {key[1]}, level {key[2]}{extra}: {len(dirs)} runs, "
+                          f"{n_done} finished{progress}", transform=axes[row, 0].transAxes, ha='left', va='bottom')
+
+    # one y range per metric, so rows and periods compare (known legs and accuracy are fixed at 0-1)
+    for m, (name, _, _) in enumerate(panels):
+        cols = [ax for ax in axes[:, m * slots:(m + 1) * slots].ravel() if ax.get_visible()]
+        if name not in ('known_shortest', 'accuracy'):
+            lo, hi = min(ax.get_ylim()[0] for ax in cols), max(ax.get_ylim()[1] for ax in cols)
+            for ax in cols:
+                ax.set_ylim(lo, hi)
+    for c in range(axes.shape[1]):
+        visible = [r for r in range(len(keys)) if axes[r, c].get_visible()]
+        if visible:
+            axes[visible[-1], c].set_xlabel(f"{'network' if observers else 'env'} steps (millions)")
+
+    cells = sorted({a['cell'] for a in args.values()}, key=list(CELL_COLORS).index)
+    handles = [plt.Line2D([], [], color=CELL_COLORS[c], lw=1.2, label=c) for c in cells]
+    handles += [plt.Line2D([], [], color=NEUTRAL['agent'], lw=1.2, alpha=alpha, label=label)
+                for label, alpha in [('held-out loops', 0.9), ('training loops', 0.3)]]
+    handles.append(plt.Line2D([], [], color=NEUTRAL['agent'], marker='o', ms=3, ls='', label='first pass, every period'))
+    fig.legend(handles=handles, frameon=False, loc='lower center', ncol=len(handles) if width > 9 else 4,
+               handlelength=1.6)
+    refs = ('gate 0.8 dashed, chance 1/nodes dotted' if observers else
+            'gate 0.8 and closure 0 dashed grey, noiseless oracle dashed black')
+    fig.suptitle(f"{'observers' if observers else 'agents'}: each period of a mixed condition on its own, "
+                 f"{len(run_dirs)} runs\n{refs}; a dot marks each net's first pass, every period passing; "
+                 f"shaded: the last quarter, where most tests must pass",
+                 fontsize=8)
+    fig.subplots_adjust(left=0.8 / width, right=1 - 0.15 / width, bottom=0.75 / height, top=1 - 1.15 / height,
+                        wspace=0.5, hspace=1.05)
+    if out_path is not None:
+        save(fig, out_path)
+    return fig
+
+
+def pass_table(run_dirs, cells=('gru', 'lstm', 'leaky')):
+    """{(arm, condition, level, backprop, period): (passing, nets, unfinished)}: each net's period
+    passes when most of its tests in the last quarter of training pass (evaluate.run_passes); a net
+    with no test there yet is judged on its last test, and counted unfinished. Runs at the largest
+    step budget among them, with 128 units, of the given cells"""
+    from taskspace_rnns.evaluate import period_passes, run_passes
+    from taskspace_rnns.tasks import CONDITIONS
+    args = {d: run_args(d) for d in run_dirs}
+    budget = max(a['total_steps'] for a in args.values())
+    table = {}
+    for d, a in args.items():
+        H, bptt = variant(a)
+        if H != 128 or a['cell'] not in cells or a['total_steps'] < budget:
+            continue
+        rows = load_history(d)
+        periods = sorted(CONDITIONS[a['condition']]['periods'])
+        for P, score in by_period(rows[-1]['test'], periods).items():
+            verdict = run_passes(rows, a['total_steps'], P)
+            key = (run_arm(a), a['condition'], a['level'], bptt, P)
+            k, n, unfinished = table.get(key, (0, 0, 0))
+            table[key] = (k + (period_passes(score) if verdict is None else verdict), n + 1,
+                          unfinished + (not (Path(d) / 'model.pt').exists()))
+    return table
+
+
+def plot_pass_rates(run_dirs, out_path=None, cells=('gru', 'lstm', 'leaky')):
+    """
+    How many training loops each period needs. For each arm, the share of nets whose period passes
+    its own gate in most tests of the last quarter of training (pass_table), against that period's own
+    training loops on a log
+    axis; colour = period. In a mixed condition each period has its own loops: C4's AB has all 22 in
+    both task sets, the 57-loop set (squares) and the 112-loop set (circles). RL with backprop 32
+    open, 64 filled. Points at one loop count are nudged apart; pale points have nets still
+    training; a share is labelled passing/nets when it is between 0 and 1 or its n is not the usual
+    one. Runs at the largest step budget, 128 units, of the given cells (by default C4's).
+    Returns the figure.
+    """
+    setup_style()
+    table = pass_table(run_dirs, cells)
+    usual_n = max(set(n for _, n, _ in table.values()), key=[n for _, n, _ in table.values()].count)
+    arms = [arm for arm in ARMS if any(k[0] == arm for k in table)]
+    fig, axes = plt.subplots(1, len(arms), figsize=(2.4 * len(arms) + 0.6, 3.4), squeeze=False, sharey=True)
+    for ax, arm in zip(axes[0], arms):
+        points = []
+        for (a, cond, level, bptt, P), (k, n, unfinished) in table.items():
+            if a != arm:
+                continue
+            counts = task_counts({'condition': cond, 'level': level})
+            points.append({'x0': counts[P][0], 'x': counts[P][0], 'side': 1, 'k': k, 'n': n, 'P': P, 'pale': unfinished > 0,
+                           'series': (cond, bptt, P), 'marker': 's' if len(counts) > 1 and level != 'new' else 'o',
+                           'open': arm == 'rl' and bptt == 32})
+        for x0 in {q['x0'] for q in points}:      # several points at one loop count: nudge apart
+            same = sorted((q for q in points if q['x0'] == x0), key=lambda q: (q['series'], q['marker']))
+            if len(same) > 1:
+                for q, f in zip(same, np.geomspace(0.86, 1.16, len(same))):
+                    q['x'], q['side'] = x0 * f, -1 if f < 1 else 1      # a label on the side it moved to
+        for series in sorted({q['series'] for q in points}):
+            line = sorted((q for q in points if q['series'] == series), key=lambda q: q['x'])
+            if len(line) > 1 and len({q['x0'] for q in line}) == len(line):
+                ax.plot([q['x'] for q in line], [q['k'] / q['n'] for q in line], color=PERIOD_COLORS[series[2]],
+                        lw=0.8, ls='--' if line[0]['open'] else '-', zorder=1)
+        for q in points:
+            color, y = PERIOD_COLORS[q['P']], q['k'] / q['n']
+            ax.plot(q['x'], y, q['marker'], color=color, mfc='white' if q['open'] else color, ms=5,
+                    alpha=0.45 if q['pale'] else 1.0, zorder=3)
+            if 0 < q['k'] < q['n'] or q['n'] != usual_n:
+                ax.annotate(f"{q['k']}/{q['n']}", (q['x'], y), xytext=(4 * q['side'], -3), textcoords='offset points',
+                            color=color, va='top', ha='left' if q['side'] > 0 else 'right')
+        ax.set_xscale('log')
+        ax.set_xticks([5, 10, 20, 50, 100, 200, 500], ['5', '10', '20', '50', '100', '200', '500'])
+        ax.set_xlim(3.5, 1000)
+        ax.set_ylim(-0.05, 1.08)
+        ax.set_title(ARM_NAMES[arm])
+        ax.set_xlabel("that period's training loops")
+    axes[0, 0].set_ylabel('share of nets passing\nthat period, last quarter')
+    handles = [plt.Line2D([], [], color=PERIOD_COLORS[P], marker='o', ls='', label='ABCDE'[:P])
+               for P in sorted({k[4] for k in table})]
+    handles += [plt.Line2D([], [], color=NEUTRAL['agent'], marker=m, ls='', mfc='white', label=label)
+                for m, label in [('s', 'in the 57-loop ABC/AB set'), ('o', 'in the 112-loop set, or ABCD')]]
+    if any(k[0] == 'rl' for k in table):
+        handles += [plt.Line2D([], [], color=NEUTRAL['agent'], marker='o', mfc=mfc, ls=ls, lw=0.8, label=label)
+                    for label, mfc, ls in [('RL, backprop 32', 'white', '--'), ('RL, backprop 64', NEUTRAL['agent'], '-')]]
+    handles.append(plt.Line2D([], [], color=NEUTRAL['agent'], marker='o', ls='', alpha=0.45, label='nets still training'))
+    fig.legend(handles=handles, frameon=False, loc='lower center', ncol=4)
+    fig.suptitle(f"training loops each period needs: the share of nets whose period passes its own gate in most "
+                 f"tests of the last quarter of training\n{', '.join(cells)}, 128 units, at the largest budget; "
+                 f"{usual_n} nets per point unless labelled; nets short of the last quarter are judged on their "
+                 f"last test", fontsize=8)
+    fig.subplots_adjust(left=0.08, right=0.98, bottom=0.36, top=0.8, wspace=0.15)
     if out_path is not None:
         save(fig, out_path)
     return fig
@@ -1080,9 +1356,186 @@ def plot_objective(results, arms, maze):
     return fig
 
 
+# ── two loop lengths in one net (run_periods.py) ──────────────────────────────
+CELL_MARKERS = {'gru': 'o', 'lstm': 's', 'leaky': '^', 'vanilla': 'v'}
+PLANTED_STYLE = {'shared': '-', 'top': '--', 'separate': ':', 'mixed': '-.'}
+# (label, key, index) of the transfers that tell the planted modes apart; ratio_short is [ABC plane, AB goal],
+# ratio_long [AB plane, ABC goal]
+AB_IN_ABC = [('AB now\nin now', (0, 0)), ('AB now\nin next', (1, 0)), ('AB next\nin next', (1, 1)),
+             ('AB next\nin next+1', (2, 1))]
+ABC_IN_AB = [('ABC now\nin now', (0, 0)), ('ABC next\nin now', (0, 1)), ('ABC next\nin next', (1, 1)),
+             ('ABC next+1\nin next', (1, 2))]
+
+
+def net_style(run):
+    """Colour by arm, marker by cell, and a short label, from a run id"""
+    arm, _, cell = run.split('_')[:3]
+    label = run.replace('_bptt64', '').replace('_C4', '').replace('dagger', 'DAgger').replace('rl_', 'RL_')
+    return ARM_COLORS[arm], CELL_MARKERS[cell], label
+
+
+def net_points(ax, results, values, entries, errors=None):
+    """Each net a point per entry, spread sideways by net, with optional (2, n_entries) error bars"""
+    n = len(results)
+    for i, run in enumerate(results):
+        color, marker, _ = net_style(run)
+        x = np.arange(len(entries)) + 0.6 * (i / max(n - 1, 1) - 0.5)
+        v = values(run)
+        if errors is not None:
+            lo, hi = errors(run)
+            ax.vlines(x, lo, hi, color=color, lw=0.5, alpha=0.3)
+        ax.plot(x, v, marker, color=color, ms=3.2, mfc=color if marker == 'o' else 'white', mew=0.8, lw=0)
+    ax.set_xticks(np.arange(len(entries)), [e[0] for e in entries], fontsize=6)
+
+
+def planted_ticks(ax, planted, values, entries):
+    """The planted modes' values as short grey lines across each entry, one line style per mode"""
+    for mode, res in (planted or {}).items():
+        v = values(res)
+        for j in range(len(entries)):
+            ax.hlines(v[j], j - 0.42, j + 0.42, color=NEUTRAL['reference'], ls=PLANTED_STYLE[mode], lw=0.8, zorder=0)
+
+
+def plot_periods_summary(results, planted=None):
+    """
+    Shared or separate conveyors for AB and ABC (run_periods.py), one point per net (colour: arm;
+    marker: cell, GRU filled), grey lines the planted modes (synthetic.PlantedPeriodCell, through the
+    same pipeline: solid shared, dashed aligned at the goal just reached, dotted separate, dash-dot
+    half shared). Frames are fitted on training loops; everything else is held-out loops.
+      a. AB's goal maps in ABC's planes, over ABC's own held-out map in each plane (95% bootstrap over loops)
+      b. ABC's goal maps in AB's planes, over AB's own
+      c. decoders trained on one period's training loops, on the other period's held-out loops:
+         (accuracy - chance) / (within the period - chance)
+      d. held-out R^2 of the goals ahead aligned at the goal just reached ('top'), or split by period,
+         minus shared (aligned at 'now')
+      e. the period: decoded from held-out activity (chance 0.5); the share of units with a period
+         offset, and with a change of goal tuning (p < 0.05 against shuffled loop labels; 0.05 expected)
+      f. at a held-out reward, how big the map the place writes into each of ABC's planes is, on AB's
+         and on ABC's reward steps, over the sum for ABC's steps; filled where p < 0.01
+    """
+    setup_style()
+    fig, axes = plt.subplots(2, 3, figsize=(10.5, 6.4))
+    ratio = lambda key, entries: (lambda r: np.array([r[key][idx] for _, idx in entries]))
+    ci = lambda key, entries: (lambda run: np.array([[results[run][f'{key}_ci'][b][idx] for _, idx in entries] for b in (0, 1)]))
+    for ax, key, entries, title in ((axes[0, 0], 'transfer_ratio_short', AB_IN_ABC, "a. AB's goals in ABC's planes"),
+                                     (axes[0, 1], 'transfer_ratio_long', ABC_IN_AB, "b. ABC's goals in AB's planes")):
+        net_points(ax, results, lambda run: ratio(key, entries)(results[run]), entries, ci(key, entries))
+        planted_ticks(ax, planted, ratio(key, entries), entries)
+        ax.axhline(1, color=NEUTRAL['ceiling'], lw=0.5)
+        ax.set_ylim(-0.05, 1.6)
+        ax.set_ylabel("over the period's own map")
+        ax.set_title(title, fontsize=7, loc='left')
+
+    chance = 1 / 8
+    decoding = [('now: ABC-trained\non AB', (1, 0, 0), (0, 0, 0)), ('now: AB-trained\non ABC', (0, 1, 0), (1, 1, 0)),
+                ('next: ABC-trained\non AB', (1, 0, 1), (0, 0, 1)), ('next: AB-trained\non ABC', (0, 1, 1), (1, 1, 1))]
+    transfer = lambda r: np.array([(r['decoding'][a] - chance) / (r['decoding'][w] - chance) for _, a, w in decoding])
+    ax = axes[0, 2]
+    net_points(ax, results, lambda run: transfer(results[run]), decoding)
+    planted_ticks(ax, planted, transfer, decoding)
+    ax.axhline(1, color=NEUTRAL['ceiling'], lw=0.5), ax.axhline(0, color=NEUTRAL['reference'], lw=0.5)
+    ax.set_ylabel('(across - chance) / (within - chance)')
+    ax.set_title('c. decoders across periods', fontsize=7, loc='left')
+
+    models = [('top, AB', 1, 1), ('top, ABC', 1, 2), ('split, AB', 2, 1), ('split, ABC', 2, 2)]
+    delta = lambda r: np.array([r['model_r2'][m, c] - r['model_r2'][0, c] for _, m, c in models])
+    ax = axes[1, 0]
+    floor = -0.1
+    net_points(ax, results, lambda run: np.maximum(delta(results[run]), floor), models)
+    below = np.array([delta(results[run]) for run in results])             # off the axis: drawn at its edge, listed
+    for j in range(len(models)):
+        if (below[:, j] < floor).any():
+            ax.text(j, floor + 0.006, 'below: ' + ', '.join(f'{v:.2f}' for v in np.sort(below[below[:, j] < floor, j])),
+                    fontsize=5, ha='center', va='bottom')
+    planted_ticks(ax, planted, delta, models)
+    ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
+    ax.set_ylim(floor - 0.005, 0.06)
+    ax.set_ylabel('held-out R2 minus shared')
+    ax.set_title("d. goals ahead aligned at the top, or split, against shared", fontsize=7, loc='left')
+
+    period = [('period\ndecoded', None), ('units with\nan offset', 0), ('units changing\ngoal tuning', 1)]
+    code = lambda r: np.array([float(r['period_accuracy']), r['units_fraction'][0], r['units_fraction'][1]])
+    ax = axes[1, 1]
+    net_points(ax, results, lambda run: code(results[run]), period)
+    planted_ticks(ax, planted, code, period)
+    ax.hlines([0.5, 0.05, 0.05], np.arange(3) - 0.45, np.arange(3) + 0.45, color=NEUTRAL['ceiling'], lw=0.5)
+    ax.set_ylim(0, 1.05)
+    ax.set_title('e. the period (black: chance)', fontsize=7, loc='left')
+
+    writes = [('now', 2, 0), ('next', 2, 1), ('next+1', 2, 2), ('now', 3, 0), ('next', 3, 1), ('next+1', 3, 2)]
+    size = lambda r: np.array([r[f'write_{P}_in_3'][j, 2] for _, P, j in writes]) / r['write_3_in_3'][:, 2].sum()
+    ax = axes[1, 2]
+    for i, run in enumerate(results):
+        color, marker, _ = net_style(run)
+        x = np.arange(len(writes)) + 0.6 * (i / max(len(results) - 1, 1) - 0.5)
+        p = np.array([results[run][f'write_{P}_in_3'][j, 1] for _, P, j in writes])
+        v = size(results[run])
+        ax.scatter(x[p < 0.01], v[p < 0.01], marker=marker, color=color, s=10, lw=0.8)
+        ax.scatter(x[p >= 0.01], v[p >= 0.01], marker=marker, facecolor='white', edgecolor=color, s=10, lw=0.8)
+    planted_ticks(ax, planted, size, writes)
+    ax.set_xticks(np.arange(len(writes)), [w[0] for w in writes], fontsize=6)
+    for x, text in ((1, "on AB's reward steps"), (4, "on ABC's reward steps")):
+        ax.text(x, -0.16, text, transform=ax.get_xaxis_transform(), ha='center', fontsize=6.5)
+    ax.axvline(2.5, color=NEUTRAL['maze'], lw=0.5)
+    ax.set_ylabel("write's map size / ABC's total")
+    ax.set_title("f. where a reward writes the place, in ABC's planes", fontsize=7, loc='left')
+
+    handles = [plt.Line2D([], [], color=ARM_COLORS[a], marker='o', lw=0, ms=4, label=ARM_NAMES[a])
+               for a in ARM_COLORS if any(r.startswith(a + '_') for r in results)]
+    handles += [plt.Line2D([], [], color=NEUTRAL['agent'], marker=CELL_MARKERS[c], lw=0, ms=4,
+                           mfc=NEUTRAL['agent'] if c == 'gru' else 'white', label=c.upper())
+                for c in ('gru', 'lstm') if any(f'_{c}_' in r for r in results)]
+    handles += [plt.Line2D([], [], color=NEUTRAL['reference'], ls=PLANTED_STYLE[m], lw=0.9, label=f'planted {m}')
+                for m in (planted or {})]
+    fig.legend(handles=handles, loc='lower center', ncol=len(handles), frameon=False, fontsize=6.5)
+    fig.suptitle(f'ABC/AB: one conveyor or two? {len(results)} nets; planes fitted on training loops, everything '
+                 'else measured on held-out loops', fontsize=8)
+    fig.subplots_adjust(left=0.06, right=0.99, top=0.91, bottom=0.17, wspace=0.28, hspace=0.62)
+    return fig
+
+
+def plot_periods_transfer(results, planted=None):
+    """
+    Every transfer of run_periods.py, one column per net (planted modes first), each over the
+    period's own held-out map in that plane; the planes are fitted on training loops:
+      top, each of AB's held-out goal maps (columns) in each of ABC's planes (rows);
+      middle, ABC's in AB's;
+      bottom, ABC's own held-out goals in its planes: cross-talk off the diagonal. Where it is large
+      the planes are too close to tell the ranks apart, and the rows above cannot be read rank by rank.
+    """
+    setup_style()
+    nets = {**{f'planted {m}': r for m, r in (planted or {}).items()}, **results}
+    fig, axes = plt.subplots(3, len(nets), figsize=(0.62 * len(nets) + 1.0, 5.6), squeeze=False)
+    rows = ((0, 'transfer_ratio_short', RANK_NAMES[:3], RANK_NAMES[:2], "ABC's planes", "AB's goal"),
+            (1, 'transfer_ratio_long', RANK_NAMES[:2], RANK_NAMES[:3], "AB's planes", "ABC's goal"),
+            (2, 'transfer_floor_long', RANK_NAMES[:3], RANK_NAMES[:3], "ABC's planes", "ABC's goal"))
+    for i, (name, res) in enumerate(nets.items()):
+        for row, key, ylabels, xlabels, ylabel, xlabel in rows:
+            ax = axes[row, i]
+            mat = res[key]
+            ax.imshow(mat, vmin=0, vmax=1.2, cmap='viridis', aspect='auto')
+            for (j, k), v in np.ndenumerate(mat):
+                ax.text(k, j, f'{v:.2f}', ha='center', va='center', fontsize=4.5, color='white' if v < 0.7 else 'black')
+            ax.set_xticks(range(mat.shape[1]), xlabels, fontsize=4.5, rotation=90)
+            ax.set_yticks(range(mat.shape[0]), ylabels if i == 0 else [], fontsize=5)
+            if i == 0:
+                ax.set_ylabel(ylabel, fontsize=6)
+                ax.set_xlabel(xlabel, fontsize=5.5)
+            if row == 0:
+                label = name if name.startswith('planted') else net_style(name)[2]
+                ax.set_title(label.replace('_', '\n', 1), fontsize=4.8)
+    for row, text in enumerate(("AB's held-out goals in ABC's planes", "ABC's held-out goals in AB's planes",
+                                "ABC's held-out goals in its own planes (cross-talk off the diagonal)")):
+        axes[row, 0].annotate(text, (0, 1), xycoords='axes fraction', xytext=(0, 26),
+                              textcoords='offset points', fontsize=6.5, ha='left')
+    fig.suptitle("Each period's goals in each period's planes, over the period's own map there", fontsize=7.5)
+    fig.subplots_adjust(left=0.06, right=0.995, top=0.88, bottom=0.08, wspace=0.15, hspace=1.05)
+    return fig
+
+
 # figure kinds and the subfolder of figures/ each one is saved in
 FIGURE_DIRS = {'curves': 'training_curves', 'train_vs_heldout': 'train_vs_heldout',
-               'supervised': 'supervised_curves'}
+               'supervised': 'supervised_curves', 'periods': 'period_curves', 'pass_rates': 'pass_rates'}
 
 
 def figure_paths(kind, name):
@@ -1096,11 +1549,12 @@ def figure_paths(kind, name):
 
 def parse_args():
     parser = argparse.ArgumentParser(description='Training-curve figures for a set of runs')
-    parser.add_argument('runs', help="glob of run directories, e.g. 'trained_models/rl_C1_*'")
+    parser.add_argument('runs', nargs='+', help="globs of run directories, e.g. 'trained_models/rl_C1_*'")
     parser.add_argument('--name', required=True, help="short name, e.g. 'C1_C2_by_level'")
     parser.add_argument('--kind', default='curves', choices=list(FIGURE_DIRS),
-                        help='held-out curves, training vs held-out loops (memorisation), or the '
-                             'supervised arms (passive accuracy grid, and DAgger as train_vs_heldout)')
+                        help='held-out curves, training vs held-out loops (memorisation), the supervised '
+                             'arms (passive accuracy grid, and DAgger as train_vs_heldout), each period of '
+                             'a mixed condition (agents and observers), or pass rates against loops')
     return parser.parse_args()
 
 
@@ -1108,12 +1562,19 @@ def parse_args():
 if __name__ == '__main__':
 
     args = parse_args()
-    run_dirs = [d for d in glob.glob(args.runs) if (Path(d) / 'history.jsonl').exists()]
+    run_dirs = sorted({d for pattern in args.runs for d in glob.glob(pattern) if (Path(d) / 'history.jsonl').exists()})
     if args.kind == 'supervised':                      # one figure per kind of history
         arm = lambda d: run_args(d)['objective']
         sets = {'passive': ([d for d in run_dirs if arm(d) in PASSIVE_ARMS], plot_passive_curves),
                 'dagger': ([d for d in run_dirs if arm(d) == 'dagger'], plot_train_vs_heldout)}
         figures = [(f'{args.name}_{label}', plot(dirs), dirs) for label, (dirs, plot) in sets.items() if dirs]
+    elif args.kind == 'periods':                       # the agents' metrics differ from the observers'
+        arm = lambda d: run_arm(run_args(d))
+        sets = {'agents': [d for d in run_dirs if arm(d) in ('rl', 'dagger')],
+                'observers': [d for d in run_dirs if arm(d) in PASSIVE_ARMS]}
+        figures = [(f'{args.name}_{label}', plot_period_curves(dirs), dirs) for label, dirs in sets.items() if dirs]
+    elif args.kind == 'pass_rates':
+        figures = [(args.name, plot_pass_rates(run_dirs), run_dirs)]
     else:
         plot = plot_training_curves if args.kind == 'curves' else plot_train_vs_heldout
         figures = [(args.name, plot(run_dirs), run_dirs)]

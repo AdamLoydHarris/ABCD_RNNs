@@ -56,6 +56,7 @@ from scipy.spatial import procrustes
 from taskspace_rnns.agents import make_input
 from taskspace_rnns.analysis import features as F
 from taskspace_rnns.analysis import rank_subspaces as R
+from taskspace_rnns.analysis.item27 import select
 from taskspace_rnns.analysis.lag_code import ridge_fit
 
 KINDS = ('hold', 'reward')
@@ -74,19 +75,37 @@ def rank_thirds(k, P):
     return ('early', 'mid') if k == 0 else ('mid', 'late') if k == P - 1 else tuple(R.WINDOWS)
 
 
-def rank_basis(record, maze):
+def rank_mask(record, k):
+    """Steps that fit rank k: after the first lap, in the thirds of the leg given by rank_thirds for
+    each episode's own period, in the episodes whose loop has a rank k"""
+    windows = {w: R.leg_window_mask(record, w) for w in R.WINDOWS}
+    mask = np.zeros(record['reward'].shape, dtype=bool)
+    for P in np.unique(record['periods']):
+        episodes = record['periods'] == P
+        if k < P:
+            mask[:, episodes] = np.any([windows[w][:, episodes] for w in rank_thirds(k, P)], axis=0)
+    return mask
+
+
+def rank_basis(record, maze, period=None):
     """
     Rank planes V (P, 2, N), node maps kappa (P, 9, 2) and node vectors (P, 9, N). For each rank:
     on its thirds of the leg after the first lap, remove the mean activity of each input
     combination, regress on the goal-k-ahead one-hots of all ranks, keep rank k's node vectors
     (centred over nodes) and their top two axes.
+    Loops of two periods (C3, C4): period=P fits that period's episodes alone, with its P ranks.
+    Without it the ranks run to the longest period, each fitted on the loops that have it, and a
+    shorter loop's goal-ahead columns from its own period on are left empty (in AB the goal two ahead
+    is 'now' again). One period alone (C1, C2) gives the same basis either way.
     """
+    if period is not None:
+        record = select(record, record['periods'] == period)
     n, cells = maze['n_nodes'], input_cells(record)
-    ahead = R.ahead_columns(record)
+    ahead = R.ahead_columns(record, distinct=True)
     P = len(ahead)
     V, kappa, vectors = [], [], []
     for k in range(P):
-        mask = np.any([R.leg_window_mask(record, w) for w in rank_thirds(k, P)], axis=0)
+        mask = rank_mask(record, k)
         H = R.place_residual(record['h'][mask].astype(float), cells[mask], cells.max() + 1)
         beta = ridge_fit(F.one_hot_design(ahead, [n] * P, mask), H)[0][k * n:(k + 1) * n]
         beta = beta - beta.mean(0)

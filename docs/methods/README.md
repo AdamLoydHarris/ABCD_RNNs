@@ -23,6 +23,7 @@ each design change.
 | [08_other_readouts.md](08_other_readouts.md) | lag code, belt shift, item-27 readouts, V5 anchoring | built |
 | [09_connectivity.md](09_connectivity.md) | the network's step in the goal-rank basis: Jacobian blocks, what the place writes, the GRU's gates, location vs vector to the goal, single-unit wiring | used |
 | [10_mechanism.md](10_mechanism.md) | how the conveyor is read (policy readout), kept (what moves 'now' between rewards), learned (weights against the untrained net) and needed (lesions) | used |
+| [11_mixed_periods.md](11_mixed_periods.md) | two loop lengths in one net (ABC/AB): frames on training loops, each period's goals read in the other's planes, decoders and models across periods, the period code and period-tuned units, what a reward writes by period | used (stage A) |
 
 ## How each file is arranged
 

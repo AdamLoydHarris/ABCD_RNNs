@@ -7,13 +7,20 @@ Created on Tue Sep 29 2026
 Record a trained agent on held-out loops for the analyses.
 
 For each of n_loops held-out loops (per period) the agent runs n_episodes episodes of the
-training length, each from a random start and rotation. Two policies:
+training length, each from a random start and rotation. With loops of two periods (C4: 6 AB and 22
+ABC held-out loops), --balance N gives each period about N episodes instead (40 per AB loop, 11 per
+ABC loop for N = 240), so that analyses comparing the periods have the same data in each. Two policies:
     slip   sample from the policy, 1/6 of moves random (paths vary, as a mouse's do; primary)
     clean  sample from the policy only (check that conclusions don't hinge on the slip)
 
+--split train records the run's own training loops instead (<run id>_<policy>_train.npz; loop ids
+P<period>_train<i>): a frame of reference for analyses that need more loops than are held out (C4
+holds out 6 AB and 22 ABC loops; periods.py), never a test of generalisation.
+
 Saved per run to data/rollouts/<run id>_<policy>.npz, all (n_steps, n_episodes) unless noted:
     h (n_steps, n_episodes, n_hidden), place, reward, goal_idx, at_node, action,
-    goals (n_episodes, max_period) places, periods (n_episodes,), loop_id (n_episodes,), start
+    goals (n_episodes, max_period) places, periods (n_episodes,), loop_id (n_episodes,), start;
+    and for the LSTM, whose state is not its activity, state (n_steps, n_episodes, 2 n_hidden)
 
 Supervised nets load too (heads and input by objective). A DAgger net acts through its action
 head, like an agent. A passive observer (window, stateful) does not act: it watches the
@@ -52,32 +59,42 @@ def load_agent(run_dir, checkpoint=None):
     return agent, args, maze
 
 
-def make_held_out_episodes(task_set, maze, n_loops, n_episodes, rng):
-    """Goals for n_episodes episodes on each of the first n_loops held-out loops of each period"""
+def make_held_out_episodes(task_set, maze, n_loops, n_episodes, rng, split='test'):
+    """Goals for n_episodes episodes on each of the first n_loops held-out loops of each period (or
+    training loops: split='train'); n_episodes may be a dict period -> episodes per loop (balanced_episodes)"""
     goals, periods, loop_id = [], [], []
     max_period = max(task_set)
     for period, s in task_set.items():
-        for i, loop in enumerate(s['test'][:n_loops]):
-            for _ in range(n_episodes):
+        for i, loop in enumerate(s[split][:n_loops]):
+            for _ in range(n_episodes[period] if isinstance(n_episodes, dict) else n_episodes):
                 row = np.full(max_period, -1)
                 row[:period] = [maze['node_place'][n] for n in np.roll(loop, -rng.integers(period))]
                 goals.append(row)
                 periods.append(period)
-                loop_id.append(f'P{period}_{i}')
+                loop_id.append(f'P{period}_{i}' if split == 'test' else f'P{period}_{split}{i}')
     return np.array(goals), np.array(periods), np.array(loop_id)
 
 
-def record_agent(run_dir, policy='slip', n_loops=6, n_episodes=20, seed=0):
+def balanced_episodes(task_set, n_loops, per_period, split='test'):
+    """Episodes per loop that give each period at least per_period episodes over its first n_loops loops"""
+    return {P: int(np.ceil(per_period / min(n_loops, len(s[split])))) for P, s in task_set.items()}
+
+
+def record_agent(run_dir, policy='slip', n_loops=6, n_episodes=20, seed=0, balance=None, split='test'):
     agent, args, maze = load_agent(run_dir)
     cond = CONDITIONS[args['condition']]
     goal_input_size = max(cond['periods']) if cond['goal_input'] else 0
     rng = np.random.default_rng(seed)
 
-    task_set = make_task_set(maze, cond['periods'], 'new')      # the held-out set is the same at every level
-    goals, periods, loop_id = make_held_out_episodes(task_set, maze, n_loops, n_episodes, rng)
+    # the held-out set is the same at every level; the training loops are the run's own
+    task_set = make_task_set(maze, cond['periods'], 'new' if split == 'test' else args['level'])
+    if balance:
+        n_episodes = balanced_episodes(task_set, n_loops, balance, split)
+    goals, periods, loop_id = make_held_out_episodes(task_set, maze, n_loops, n_episodes, rng, split)
     env = MazeEnv(maze, len(goals), seed=seed)
     record = run_episodes(agent, env, goals, periods, args['episode_len'], goal_input_size,
                           slip=POLICIES[policy], record_hidden=True,
+                          record_state=agent.cell.state_size != agent.cell.n_hidden,
                           head='policy' if 'policy' in agent.heads else 'action')
     record['loop_id'] = loop_id
     return record
@@ -98,7 +115,7 @@ def window_states(cell, X, window=WINDOW):
     return np.array(H)
 
 
-def record_watcher(run_dir, n_loops=151, n_episodes=4, seed=0):
+def record_watcher(run_dir, n_loops=151, n_episodes=4, seed=0, balance=None, split='test'):
     """
     A passive observer (window or stateful arm) watching the full-knowledge oracle, 1/6 of moves
     random as in its training, on held-out loops; the record format of record_agent. h is the net's
@@ -110,7 +127,11 @@ def record_watcher(run_dir, n_loops=151, n_episodes=4, seed=0):
     agent, args, maze = load_agent(run_dir)
     cond = CONDITIONS[args['condition']]
     goal_input_size = max(cond['periods']) if cond['goal_input'] else 0
-    record, _ = planted_behaviour(args['condition'], n_loops, n_episodes, args['episode_len'], seed=seed, teacher='full')
+    level = 'new' if split == 'test' else args['level']
+    if balance:
+        n_episodes = balanced_episodes(make_task_set(maze, cond['periods'], level), n_loops, balance, split)
+    record, _ = planted_behaviour(args['condition'], n_loops, n_episodes, args['episode_len'], seed=seed,
+                                  teacher='full', split=split, level=level)
     X = network_inputs(record, maze, goal_input_size, prev_action=False)
     record['h'] = window_states(agent.cell, X) if args['objective'] == 'window' else drive_cell(agent.cell, X)
     return record
@@ -122,6 +143,10 @@ def parse_args():
     parser.add_argument('--policy', default='slip', choices=list(POLICIES))
     parser.add_argument('--n_loops', type=int, default=6, help='held-out loops per period')
     parser.add_argument('--n_episodes', type=int, default=20, help='episodes per loop')
+    parser.add_argument('--balance', type=int, default=None,
+                        help='episodes per period instead, spread over its loops (two periods: C3, C4)')
+    parser.add_argument('--split', default='test', choices=['test', 'train'],
+                        help="held-out loops, or the run's own training loops (a frame of reference only)")
     return parser.parse_args()
 
 
@@ -131,14 +156,19 @@ if __name__ == '__main__':
     args = parse_args()
     objective = torch.load(Path(args.run_dir) / 'model.pt', weights_only=False)['args'].get('objective')
     watcher = objective in ('window', 'stateful')
-    out = return_paths()['rollouts'] / f"{Path(args.run_dir).name}_{'oracle' if watcher else args.policy}.npz"
+    suffix = '' if args.split == 'test' else f'_{args.split}'
+    out = return_paths()['rollouts'] / f"{Path(args.run_dir).name}_{'oracle' if watcher else args.policy}{suffix}.npz"
     if out.exists():
         raise FileExistsError(f'{out} exists; rollouts are never overwritten')
 
     if watcher:
-        record = record_watcher(args.run_dir, args.n_loops, args.n_episodes)
+        record = record_watcher(args.run_dir, args.n_loops, args.n_episodes, balance=args.balance, split=args.split)
     else:
-        record = record_agent(args.run_dir, args.policy, args.n_loops, args.n_episodes)
-    record['h'] = record['h'].astype(np.float16)     # halves disk; ample precision for regressions
+        record = record_agent(args.run_dir, args.policy, args.n_loops, args.n_episodes, balance=args.balance,
+                              split=args.split)
+    for key in ('h', 'state'):
+        if key in record:
+            record[key] = record[key].astype(np.float16)     # halves disk; ample precision for regressions
     np.savez_compressed(out, **record)
-    print(f"Saved {out}: {record['h'].shape[1]} episodes x {record['h'].shape[0]} steps")
+    counts = ', '.join(f'P{P}: {n}' for P, n in zip(*np.unique(record['periods'], return_counts=True)))
+    print(f"Saved {out}: {record['h'].shape[1]} episodes ({counts}) x {record['h'].shape[0]} steps")

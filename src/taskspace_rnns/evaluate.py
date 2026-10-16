@@ -18,6 +18,8 @@ Gate for analysis (both parts):
        p < 0.05 by permutation within length strata
 A mix of loop lengths (C3, C4) passes only when every period passes on its own (passes; user,
 2026-10-13): the pooled gate can hide a failing period.
+A run passes when most of its tests in the last quarter of its budget pass (run_passes; user,
+2026-10-14): one test of a period that hovers at the gate decides by chance.
 """
 # %%
 import numpy as np
@@ -29,6 +31,7 @@ from taskspace_rnns.agents import make_input
 GATE_SHORTEST = 0.8
 GATE_P = 0.05
 GATE_ACCURACY = 0.8          # her passive observers: next-reward accuracy after a reward
+LATE = 0.75                  # a run is judged on its tests from this fraction of its budget on
 
 
 @torch.no_grad()
@@ -200,12 +203,32 @@ def episodes_of(record, keep):
     return {k: (v[keep] if k in per_episode else v[:, keep]) for k, v in record.items()}
 
 
+def period_passes(score):
+    """One period's own verdict: its gate, or for her passive observers, whose periods carry only an
+    accuracy, that accuracy against GATE_ACCURACY"""
+    return bool(score['gate']) if 'gate' in score else bool(score['accuracy'] >= GATE_ACCURACY)
+
+
 def passes(score):
     """The verdict that counts for a score row: its gate, or for a mix of loop lengths every period's
-    own gate (the passive observers' periods carry only their accuracy)"""
+    own verdict (period_passes)"""
     if 'by_period' not in score:
         return bool(score['gate'])
-    return all(s['gate'] if 'gate' in s else s['accuracy'] >= GATE_ACCURACY for s in score['by_period'].values())
+    return all(period_passes(s) for s in score['by_period'].values())
+
+
+def run_passes(rows, total_steps, period=None):
+    """A run's verdict from its history rows: whether most of its held-out tests from LATE of its
+    budget on pass, every period on its own (passes), or one period (period_passes; period an int,
+    or None for the run as a whole). None while the run has no test there yet"""
+    late = [r['test'] for r in rows if r['steps'] >= LATE * total_steps]
+    if not late:
+        return None
+    if period is None:
+        verdicts = [passes(t) for t in late]
+    else:
+        verdicts = [period_passes(t['by_period'][str(period)] if 'by_period' in t else t) for t in late]
+    return bool(np.mean(verdicts) > 0.5)
 
 
 def score_agent(record, maze):

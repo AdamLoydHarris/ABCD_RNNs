@@ -82,9 +82,15 @@ shortest length $d$.
 - **DAgger arm** (supervised pilot): the RL gate.
 - **Mixed periods** (C3, C4): the score, the gate included, is also computed on each period's
   episodes alone (`by_period`; for the observers, accuracy by period). **A net passes only when
-  every period passes on its own** (user, 2026-10-13; `evaluate.passes`). The pooled gate is
+  every period passes on its own** (user, 2026-10-13; `evaluate.passes`, built on
+  `evaluate.period_passes`, one period's own verdict). The pooled gate is
   reported beside it, but it can hide a failing period: three C4 observers pass pooled with AB at
   0.66–0.80.
+- **A run's verdict** (user, 2026-10-14; `evaluate.run_passes`): the run passes when most of its
+  tests in the last quarter of its budget pass, from 300M steps for a 4e8 run, about 20 tests; each
+  period is judged this way on its own. A period that hovers at the gate otherwise passes or fails
+  on one test: RL's AB on ABC/AB passes in 1/6 nets at the last test and 4/6 by this rule. The
+  per-test gate in the history rows is unchanged.
 
 ### Memorisation signature
 

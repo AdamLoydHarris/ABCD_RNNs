@@ -60,8 +60,11 @@ def late_leg_mask(record):
     return leg_window_mask(record, 'late')
 
 
-def ahead_columns(record):
-    """(n_steps, n_episodes) place of the goal k ahead, k = 0..P-1"""
+def ahead_columns(record, distinct=False):
+    """(n_steps, n_episodes) place of the goal k ahead, k = 0..P-1. distinct=True: P is the longest
+    period, and a shorter loop's columns are -1 from its own period on (features.distinct_goal_ahead)"""
+    if distinct:
+        return [F.distinct_goal_ahead(record, k) for k in range(int(record['periods'].max()))]
     return [F.goal_ahead(record, k) for k in range(record['goals'].shape[1])]
 
 

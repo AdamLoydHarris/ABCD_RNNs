@@ -52,6 +52,7 @@ See `docs/RNN_LOG.md` for dated results with their numbers. In short, as of 2026
 | `src/taskspace_rnns/run_rank_subspaces.py` | the goal-rank analysis of one rollout: results and figure |
 | `src/taskspace_rnns/run_connectivity.py` | the connectivity of one net in the goal-rank basis (`analysis/connectivity.py`): results and figure |
 | `src/taskspace_rnns/run_mechanism.py` | how one net's goal conveyor is read, kept, learned and needed (`analysis/now_vector.py`, `weight_change.py`, `lesions.py`): results and figure |
+| `src/taskspace_rnns/run_periods.py` | ABC/AB: one conveyor or two (`analysis/periods.py`; frames on training loops, tests on held-out loops), planted references, figures |
 | `src/taskspace_rnns/v5_adapter.py` | scores RNN units with the LEC repo's V5 anchoring engine, unchanged |
 | `src/taskspace_rnns/plotting.py`, `animate.py` | training curves, training vs held-out, held-out animations |
 | `src/taskspace_rnns/make_runs.py` | the runs file for each wave; `--unfinished` lists tasks to resubmit |
@@ -63,7 +64,7 @@ See `docs/RNN_LOG.md` for dated results with their numbers. In short, as of 2026
 Outputs (`trained_models/`, `data/`, `figures/`, `sbatch/slurm_outputs/`) are not versioned. Runs
 and figures are never overwritten. Figures go in one subfolder of `figures/` per kind:
 `training_curves/`, `train_vs_heldout/`, `animations/`, `rank_subspaces/`, `supervised_curves/`,
-`connectivity/`, `mechanism/`.
+`connectivity/`, `mechanism/`, `period_curves/`, `pass_rates/`.
 
 ## Environment
 
@@ -97,6 +98,8 @@ python -m taskspace_rnns.plotting 'trained_models/rl_C1_*' --kind train_vs_heldo
 python -m taskspace_rnns.animate trained_models/rl_C1_gru_Lnew_s2
 # one held-out episode beside its activity in the goal-rank subspaces (fit leaves the loop out)
 python -m taskspace_rnns.animate trained_models/rl_C1_gru_Lnew_s2 --subspaces data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --loop 39 [--keep_place]
+# a mixed condition, AB above ABC, at the same checkpoints for every net (agents act; observers watch the oracle)
+python -m taskspace_rnns.animate trained_models/dagger_C4_lstm_Lnew_s3_bptt64 --by_period
 
 # record activity on held-out loops for the analyses
 python -m taskspace_rnns.rollout trained_models/rl_C1_gru_Lnew_s2 --n_loops 151 --n_episodes 4 --policy slip
@@ -112,9 +115,21 @@ python -m taskspace_rnns.run_connectivity trained_models/rl_C1_gru_Lnew_s2 --rol
 # readout, how 'now' is kept, learned weights, lesions -> data/results/, figures/mechanism/
 python -m taskspace_rnns.run_mechanism trained_models/rl_C1_gru_Lnew_s2 --rollout data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --tag v2
 
+# ABC/AB, one conveyor or two: balanced held-out and training-loop recordings, then -> data/results/, figures/mixed_periods/
+python -m taskspace_rnns.rollout trained_models/dagger_C4_gru_Lnew_s2_bptt64 --n_loops 151 --balance 240 --policy slip
+python -m taskspace_rnns.rollout trained_models/dagger_C4_gru_Lnew_s2_bptt64 --n_loops 151 --balance 360 --policy slip --split train
+python -m taskspace_rnns.run_periods trained_models/dagger_C4_gru_Lnew_s2_bptt64 --tag v1
+python -m taskspace_rnns.run_periods --planted shared top separate mixed --tag v1
+python -m taskspace_rnns.run_periods --figure --tag v1
+
 # supervised arms, and their figures -> figures/supervised_curves/
 python -m taskspace_rnns.train_supervised --objective stateful --condition C1 --cell gru --level 100 --seed 2 --total_steps 4e8 --bptt 64
 python -m taskspace_rnns.plotting 'trained_models/[wsd]*_C[12]_*' --kind supervised --name supervised_pilot
+
+# each period of a mixed condition on its own, beside ABCD rows -> figures/period_curves/ (agents, observers)
+python -m taskspace_rnns.plotting 'trained_models/*_C4_*' 'trained_models/*_C1_[gl]*_L35_s*' 'trained_models/*_C1_[gl]*_L100_s*' --kind periods --name C4_with_C1
+# the share of nets passing each period against that period's training loops -> figures/pass_rates/
+python -m taskspace_rnns.plotting 'trained_models/*_C[14]_*' --kind pass_rates --name C4_vs_C1
 ```
 
 ## Conventions

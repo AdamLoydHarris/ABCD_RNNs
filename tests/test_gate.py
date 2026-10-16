@@ -14,7 +14,7 @@ import pytest
 
 from taskspace_rnns.maze_env import MazeEnv, BeliefOracle
 from taskspace_rnns.tasks import CONDITIONS, make_task_set, sample_tasks
-from taskspace_rnns.evaluate import run_scripted, score_agent, passes
+from taskspace_rnns.evaluate import run_scripted, score_agent, passes, period_passes, run_passes
 
 
 class MomentumWalker:
@@ -84,4 +84,23 @@ def test_a_mix_of_periods_passes_only_period_by_period():
     assert passes({'gate': True, 'by_period': {'2': ok, '3': ok}})
     watcher = {'gate': True, 'by_period': {'2': {'accuracy': 0.796, 'n': 900}, '3': {'accuracy': 0.93, 'n': 1100}}}
     assert not passes(watcher)                         # stateful_C4_leaky_Lnew_s2: AB 0.796, pooled 0.856
+    assert [period_passes(s) for s in watcher['by_period'].values()] == [False, True]
+    assert period_passes(ok) and not period_passes(bad)
+
+
+def test_a_run_passes_when_most_late_tests_pass():
+    """Decided 2026-10-14: a run is judged on most of its tests in the last quarter of its budget,
+    every period on its own; a period at the gate no longer turns on one test"""
+    def row(steps, ab, abc):
+        return {'steps': steps, 'test': {'gate': ab and abc, 'by_period': {'2': {'gate': ab}, '3': {'gate': abc}}}}
+    early = [row(s, False, False) for s in (0, 1e8, 2e8)]
+    rows = early + [row(3e8, True, True), row(3.5e8, False, True), row(4e8, True, True)]
+    assert run_passes(rows, 4e8) and run_passes(rows, 4e8, 2) and run_passes(rows, 4e8, 3)
+    rows[-1] = row(4e8, False, True)                     # the last test fails AB: 1 of 3 late tests left
+    assert not run_passes(rows, 4e8) and not run_passes(rows, 4e8, 2) and run_passes(rows, 4e8, 3)
+    tie = early + [row(3e8, True, True), row(4e8, False, True)]
+    assert not run_passes(tie, 4e8, 2)                   # most, not half
+    assert run_passes(early, 4e8) is None                # no late test yet
+    single = [{'steps': s, 'test': {'gate': g}} for s, g in ((0, False), (3e8, True), (4e8, True))]
+    assert run_passes(single, 4e8) and run_passes(single, 4e8, 4)
 

@@ -21,6 +21,13 @@ frame shows what the network sees at that step, so it never appears to know more
 
 Decoded goal memory (stage 2) is not drawn; asking for it raises an error.
 
+By period (--by_period; plot_period_animation): a mixed condition's periods, one held-out episode
+each, AB above ABC, at the same points in training for every net (the checkpoint nearest each of
+--steps, in log steps). Agents (RL, DAgger) act as above, over a strip of their probability on
+shortest-path moves at nodes. Observers watch her oracle: the same walk at every checkpoint, each
+node shaded by the predicted probability that the next reward is there, over a strip of that
+probability on the true node.
+
 The rank-subspace animation (--subspaces) shows the final checkpoint, with its subspaces fitted on
 a rollout of the same net, the animated loop left out:
     left            the episode as above
@@ -36,6 +43,7 @@ Example:
     python animate.py trained_models/rl_C1_gru_Lnew_s0 --loop 0
     python animate.py trained_models/rl_C1_gru_Lnew_s2 --subspaces data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --loop 39
     python animate.py trained_models/rl_C1_gru_Lnew_s2 --subspaces data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --loop 39 --keep_place
+    python animate.py trained_models/dagger_C4_lstm_Lnew_s3_bptt64 --by_period
 """
 # %%
 import argparse, datetime, json
@@ -44,19 +52,21 @@ import numpy as np
 import torch
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
+from matplotlib.colors import to_rgba
 
 from taskspace_rnns.maze_env import MazeEnv, ACTIONS
 from taskspace_rnns.tasks import CONDITIONS, make_task_set
 from taskspace_rnns.rollout import load_agent
-from taskspace_rnns.evaluate import run_episodes, passes
+from taskspace_rnns.evaluate import run_episodes, run_scripted, passes, run_passes
 from taskspace_rnns.analysis.features import input_place
 from taskspace_rnns.analysis import rank_subspaces as R
 from taskspace_rnns.plotting import (setup_style, CELL_COLORS, GOAL_COLORS, NEUTRAL, RANK_COLORS, RANK_NAMES,
-                                     draw_layout, task_counts)
+                                     ARM_NAMES, PASSIVE_ARMS, draw_layout, task_counts, run_args, run_arm)
 from taskspace_rnns.utils import return_paths
 
 TRAIL = 8
 FPS = 10
+SHARED_STEPS = (0, 1e6, 3e6, 1e7, 3e7, 1e8, 4e8)     # by-period animations: the same points for every net
 
 
 # ── which checkpoints ─────────────────────────────────────────────────────────
@@ -85,28 +95,89 @@ def milestones(run_dir):
     return out
 
 
+def shared_checkpoints(run_dir, targets=SHARED_STEPS):
+    """(label, steps) of the checkpoint nearest each target in log steps (step 0 itself for 0), so
+    that every run shows the same points in training; labelled by the checkpoint's own steps"""
+    steps = checkpoint_steps(run_dir)
+    out = []
+    for target in targets:
+        s = steps[0] if target == 0 else min((q for q in steps if q > 0), key=lambda q: abs(np.log(q / target)))
+        if s not in [q for _, q in out]:
+            out.append(('untrained' if s == 0 else steps_label(s), s))
+    return out
+
+
 # ── one episode per milestone ─────────────────────────────────────────────────
-def held_out_goals(maze, periods, loop):
-    """Goal places of held-out loop `loop` (first period), A = its smallest node"""
-    period = periods[0]
-    nodes = make_task_set(maze, periods)[period]['test'][loop]
+def held_out_goals(maze, periods, loop, period=None):
+    """Goal places of held-out loop `loop` of `period` (default the condition's first), A = its
+    smallest node"""
+    period = periods[0] if period is None else period
+    nodes = make_task_set(maze, (period,))[period]['test'][loop]
     row = np.full(max(periods), -1)
     row[:period] = [maze['node_place'][n] for n in nodes]
     return row[None], np.array([period])
 
 
-def play(run_dir, step, loop=0, seed=0, n_steps=None, record_hidden=False):
-    """Record one held-out episode by the checkpoint at `step`. Returns record, maze, args."""
+def play(run_dir, step, loop=0, seed=0, n_steps=None, record_hidden=False, period=None):
+    """Record one held-out episode by the checkpoint at `step` (RL or DAgger, which acts by its
+    action head). Returns record, maze, args."""
     path = Path(run_dir) / 'checkpoints' / f'step_{step:011d}.pt'
     agent, args, maze = load_agent(run_dir, path)
     cond = CONDITIONS[args['condition']]
     goal_input_size = max(cond['periods']) if cond['goal_input'] else 0
-    goals, periods = held_out_goals(maze, cond['periods'], loop)
+    goals, periods = held_out_goals(maze, cond['periods'], loop, period)
     torch.manual_seed(seed)                                   # same sampling stream each time
     env = MazeEnv(maze, 1, seed=seed)                         # same start node each time
-    record = run_episodes(agent, env, goals, periods, n_steps or args['episode_len'],
-                          goal_input_size, record_outputs=True, record_hidden=record_hidden)
+    record = run_episodes(agent, env, goals, periods, n_steps or args['episode_len'], goal_input_size,
+                          record_outputs=True, record_hidden=record_hidden,
+                          head='policy' if 'policy' in agent.heads else 'action')
     return record, maze, args
+
+
+class FullOracle:
+    """Her full-knowledge oracle as a scripted policy: a shortest path, a random move 1/6 of the time"""
+
+    def reset(self, env):
+        pass
+
+    def actions(self, env):
+        return env.oracle_actions(noise_level=6)
+
+    def update(self, env, reward):
+        pass
+
+
+def watch(run_dir, step, loop=0, seed=0, n_steps=None, period=None):
+    """
+    An observer (window or stateful arm) at checkpoint `step`, watching her full-knowledge oracle play
+    one held-out episode, as in its training. The walk depends only on the seed, so it is the same at
+    every checkpoint. The record gains 'pred' (n_steps, 1, n_nodes): the predicted probability that
+    the next reward is at each node. Returns record, maze, args.
+    """
+    from taskspace_rnns.analysis.connectivity import network_inputs, drive_cell
+    from taskspace_rnns.rollout import window_states
+    agent, args, maze = load_agent(run_dir, Path(run_dir) / 'checkpoints' / f'step_{step:011d}.pt')
+    cond = CONDITIONS[args['condition']]
+    goal_input_size = max(cond['periods']) if cond['goal_input'] else 0
+    goals, periods = held_out_goals(maze, cond['periods'], loop, period)
+    record = run_scripted(FullOracle(), MazeEnv(maze, 1, seed=seed), goals, periods, n_steps or args['episode_len'])
+    X = network_inputs(record, maze, goal_input_size, prev_action=False)
+    h = window_states(agent.cell, X) if args['objective'] == 'window' else drive_cell(agent.cell, X)
+    with torch.no_grad():
+        logits = agent.heads['next_reward'](torch.as_tensor(h, dtype=torch.float32))
+    record['pred'] = torch.softmax(logits, -1).numpy()[..., :maze['n_nodes']]
+    return record, maze, args
+
+
+def shortest_prob(record, maze):
+    """(n_steps,) the probability episode 0's policy puts on moves along a shortest path to the
+    current goal, at node steps; NaN on corridors, where the move is forced"""
+    from taskspace_rnns.analysis.now_vector import shortest_moves
+    mask = np.zeros(record['reward'].shape, dtype=bool)
+    mask[:, 0] = input_place(record)[:, 0] < maze['n_nodes']
+    out = np.full(len(mask), np.nan)
+    out[mask[:, 0]] = (record['probs'][:, 0][mask[:, 0]] * shortest_moves(record, maze, mask)).sum(1)
+    return out
 
 
 def frame_state(record, t):
@@ -123,7 +194,7 @@ def frame_state(record, t):
             'target': record['goal_idx'][t, 0],
             'flash': t > 0 and rewards[t - 1] > 0,
             'flash_goal': record['goal_idx'][t - 1, 0] if t > 0 else 0,
-            'probs': record['probs'][t, 0],
+            'probs': record['probs'][t, 0] if 'probs' in record else None,
             'value': record['value'][:t + 1, 0] if 'value' in record else None,
             'n_rewards': int((steps_rewarded < t).sum())}
 
@@ -182,7 +253,7 @@ def update_behaviour(art, st, maze, goals, t):
     art['flash'].set_offsets([[x[0], y[0]]] if st['flash'] else np.empty((0, 2)))
     art['flash'].set_edgecolor(GOAL_COLORS[st['flash_goal']])
     at_node = st['place'] < maze['n_nodes']
-    for a, (arrow, p) in enumerate(zip(art['arrows'], st['probs'])):
+    for a, (arrow, p) in enumerate(zip(art['arrows'], st['probs'] if st['probs'] is not None else np.zeros(4))):
         dy, dx = -ACTIONS[a][0], ACTIONS[a][1]               # action rows are (row, col) steps
         arrow.set_visible(bool(at_node and p > 0.05))
         arrow.xyann = (x[0], y[0])
@@ -253,6 +324,111 @@ def plot_held_out_animation(run_dir, loop=0, seed=0, decoded=False, out_path=Non
              f"({n_test * period:,} orderings), never trained in any · trained on {n_train} loops "
              f"({n_train * period:,} orderings)", va='top', ha='left')
     fig.subplots_adjust(left=0.04, right=0.98, top=0.80, bottom=0.12, hspace=0.15, wspace=0.08)
+    anim = FuncAnimation(fig, update, frames=T, interval=1000 / FPS)
+    if out_path is not None:
+        save_animation(anim, out_path)
+    return anim
+
+
+def prob_strip(sax, values, reward, cell, label=None, dots=False, xlabel=False):
+    """Axes for a probability at each step (NaN where it has none), with a tick at each reward;
+    returns the artist to update. With a label (the first column) the ticks are labelled too."""
+    T = len(values)
+    sax.set_xlim(0, T)
+    sax.set_ylim(-0.05, 1.05)
+    for t_r in np.flatnonzero(reward) + 1:
+        sax.axvline(t_r, color=NEUTRAL['maze'], lw=0.4)
+    sax.set_yticks([0, 1])
+    sax.set_xticks([0, T])
+    if label:
+        sax.set_ylabel(label, labelpad=2)
+        if xlabel:
+            sax.set_xlabel('step', labelpad=0)
+    else:
+        sax.set_yticklabels([])
+        sax.set_xticklabels([])
+    return sax.plot([], [], '.' if dots else '-', color=CELL_COLORS[cell], ms=1.5, lw=0.8)[0]
+
+
+def plot_period_animation(run_dir, targets=SHARED_STEPS, loop=0, seed=0, out_path=None, n_steps=None):
+    """
+    A mixed condition's periods, one held-out episode each (AB above ABC), at the same points in
+    training for every net (shared_checkpoints): held-out loop `loop` of each period, with the same
+    start node and sampling seed at every checkpoint. Agents (RL, DAgger) act: the behaviour as in
+    plot_held_out_animation, over a strip of their probability on shortest-path moves at nodes.
+    Observers watch her oracle: the same walk at every checkpoint, each node shaded by the predicted
+    probability that the next reward is there, over a strip of that probability on the true node.
+    Each column is titled with its checkpoint and that period's test score there. Returns the
+    animation.
+    """
+    setup_style()
+    with open(Path(run_dir) / 'history.jsonl') as f:
+        rows = [json.loads(line) for line in f]
+    scores = {r['steps']: r['test'] for r in rows}
+    points = shared_checkpoints(run_dir, targets)
+    args = run_args(run_dir)
+    observer = run_arm(args) in PASSIVE_ARMS
+    periods = sorted(CONDITIONS[args['condition']]['periods'])
+    plays = {}
+    for P in periods:
+        for _, s in points:
+            plays[P, s], maze, _ = (watch if observer else play)(run_dir, s, loop, seed, n_steps, period=P)
+    T, cell, counts = len(plays[periods[0], points[0][1]]['reward']), args['cell'], task_counts(args)
+
+    ratios = sum((([0.9] if i else []) + [4, 1] for i in range(len(periods))), [])   # a spacer row between periods
+    fig, axes = plt.subplots(len(ratios), len(points), squeeze=False, gridspec_kw={'height_ratios': ratios},
+                             figsize=(1.55 * len(points) + 0.5, 2.6 * len(periods) + 0.5 * (len(periods) - 1) + 0.7))
+    maze_row = [3 * i for i in range(len(periods))]
+    for r in range(len(ratios)):
+        if r % 3 == 2:
+            for ax in axes[r]:
+                ax.set_visible(False)
+    panels = []
+    for i, P in enumerate(periods):
+        name = 'ABCDE'[:P]
+        for j, (label, s) in enumerate(points):
+            record = plays[P, s]
+            goals = record['goals'][0]
+            ax, sax = axes[maze_row[i], j], axes[maze_row[i] + 1, j]
+            art = behaviour_artists(ax, maze, goals, P, cell)
+            score = scores.get(s, {})
+            score = score.get('by_period', {}).get(str(P), score)
+            if observer:                         # a halo behind each node, visible around a goal's dot
+                art['pred'] = ax.scatter(*xy(maze, np.arange(maze['n_nodes'])), s=520, lw=0, zorder=0.5,
+                                         facecolor=to_rgba(CELL_COLORS[cell], 0))
+                values = record['pred'][np.arange(T), 0, goals[record['goal_idx'][:, 0]]]
+                ax.set_title(f"{label}\n{name}: accuracy {score.get('accuracy', np.nan):.2f}", fontsize=7)
+            else:
+                values = shortest_prob(record, maze)
+                ax.set_title(f"{label}\n{name}: known {score.get('known_shortest', np.nan):.2f}, "
+                             f"closure {score.get('closure_shortest', np.nan):.2f}", fontsize=7)
+            strip_label = ('p(next reward\nat the goal)' if observer else 'p(shortest\nmove)') if j == 0 else None
+            panels.append((record, goals, art, prob_strip(sax, values, record['reward'][:, 0], cell, strip_label,
+                                                          dots=not observer, xlabel=i == len(periods) - 1), values))
+        n_train, n_test = counts[P]
+        nodes = '→'.join(str(n) for n in make_task_set(maze, (P,))[P]['test'][loop])
+        axes[maze_row[i], 0].text(0, 1.42, f"{name}: held-out loop {loop} of {n_test} ({nodes}), never trained in "
+                                  f"any rotation; trained on {n_train} {name} loops",
+                                  transform=axes[maze_row[i], 0].transAxes, ha='left', va='bottom', fontsize=7)
+    base = np.array(to_rgba(CELL_COLORS[cell]))
+
+    def update(t):
+        for record, goals, art, line, values in panels:
+            update_behaviour(art, frame_state(record, t), maze, goals, t)
+            if 'pred' in art:
+                rgba = np.tile(base, (maze['n_nodes'], 1))
+                rgba[:, 3] = 0.85 * np.clip(record['pred'][t, 0], 0, 1)
+                art['pred'].set_facecolor(rgba)
+            line.set_data(np.arange(t + 1), values[:t + 1])
+        return []
+
+    verdict = {True: 'passes', False: 'fails', None: 'not judged yet'}[run_passes(rows, args['total_steps'])]
+    shows = ('her oracle walks, as in training; shading: the predicted chance the next reward is at that node'
+             if observer else 'arrows: the move probabilities at nodes; strip: the probability on shortest-path moves')
+    fig.text(0.01, 0.995, f"{Path(run_dir).name}: {ARM_NAMES[run_arm(args)]} on {args['condition']}, last quarter "
+             f"{verdict} · columns: the checkpoint nearest {', '.join(f'{t / 1e6:g}' for t in targets)}M steps, the "
+             f"same for every net · {FPS} steps/s\n{shows}", va='top', ha='left', fontsize=7)
+    fig.subplots_adjust(left=0.05, right=0.99, top=0.83, bottom=0.08, hspace=0.45, wspace=0.08)
     anim = FuncAnimation(fig, update, frames=T, interval=1000 / FPS)
     if out_path is not None:
         save_animation(anim, out_path)
@@ -367,6 +543,10 @@ def parse_args():
     parser.add_argument('--window', default='mid', choices=list(R.WINDOWS), help='third of each leg fitted')
     parser.add_argument('--fps', type=int, default=5, help='steps per second of the rank-subspace animation')
     parser.add_argument('--keep_place', action='store_true', help='rank-subspace animation without removing place')
+    parser.add_argument('--by_period', action='store_true', help='each period of a mixed condition, AB above '
+                        'ABC, at the same checkpoints for every net (--steps)')
+    parser.add_argument('--steps', default=','.join(f'{t:g}' for t in SHARED_STEPS),
+                        help='--by_period: target steps; each column is the nearest checkpoint in log steps')
     parser.add_argument('--out', default=None, help='default: figures/animations/<date>_<run>_loop<k>.mp4')
     return parser.parse_args()
 
@@ -384,6 +564,10 @@ if __name__ == '__main__':
         fit_record = dict(np.load(args.subspaces, allow_pickle=True))
         plot_rank_subspace_animation(args.run_dir, fit_record, args.loop, args.seed, args.window, args.keep_place,
                                      out, fps=args.fps)
+    elif args.by_period:
+        stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M')
+        out = args.out or (return_paths()['figures'] / 'animations' / f'{stamp}_{run}_loop{args.loop}_by_period.mp4')
+        plot_period_animation(args.run_dir, [float(t) for t in args.steps.split(',')], args.loop, args.seed, out)
     else:
         out = args.out or (return_paths()['figures'] / 'animations' /
                            f'{datetime.date.today()}_{run}_loop{args.loop}.mp4')

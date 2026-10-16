@@ -1,0 +1,6 @@
+train_a2c --condition C1 --cell gru --level 100 --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell gru --level 100 --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell lstm --level 100 --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell lstm --level 100 --seed 3 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell leaky --level 100 --seed 2 --total_steps 4e+08 --resume --bptt 64
+train_a2c --condition C1 --cell leaky --level 100 --seed 3 --total_steps 4e+08 --resume --bptt 64

@@ -1512,3 +1512,354 @@ DAgger generalises on C4 within 10–15M steps, even from 57 training loops, whe
 at 35. RL at 112 loops is where expected so early.
 
 **Handoff.** `docs/HANDOFF_2026-10-13.md` supersedes `docs/HANDOFF.md`, which is kept.
+
+## 2026-10-14 — ABC/AB curves by period; RL on ABC/AB final; the backprop-matched ABCD control
+
+**Why.** The user asked whether the ABC/AB (C4) curves were plotted anywhere. Only the observers
+were, in the pilot's final grid, and badly: AB and ABC pooled, ABCD's loop counts in the column
+titles, and three empty panels per C4 row. No figure read `by_period`.
+
+**Decisions** (user, 2026-10-13 evening):
+- A column per period, with rows arm × level. Every panel is titled with its own period's loop
+  counts.
+- DAgger and RL get known legs, closure minus matched search, and rewards per 100 steps; the
+  observers get accuracy.
+- Steps on a log axis.
+- Also: ABCD rows at 35 and 100 loops; a pass-rate summary against training loops; a corrected pilot
+  grid; each net's first pass marked.
+- The backprop-matched control, wave 9: RL on ABCD at 100 loops with backprop 64.
+
+**Built.**
+- `plotting.plot_period_curves`, `plot_pass_rates` and `pass_table`. `plot_passive_curves` now
+  titles a row whose loop counts differ, and hides empty panels. The command line takes several
+  globs, and has kinds `periods` and `pass_rates`.
+- `evaluate.period_passes`, one period's own verdict; `passes` builds on it.
+- `make_runs.py` wave 9. Tests: `tests/test_plotting.py`, 4, on tiny runs trained in the test.
+- The rewards ceiling is the noiseless oracle on each period's own held-out loops, 1,024
+  episodes: AB 30.2, ABC 27.3 on the 8-node maze; ABCD 27.0. Between seeds it moves by up to 0.9.
+
+**Wave 8.**
+- RL: all 6 finished at 4e8, 2026-10-14 01:23–02:59.
+- DAgger: 3 finished. 9 timed out at 330–395M steps and were resubmitted at 11:28 as job 3766174,
+  with a 6 h walltime.
+
+**RL on ABC/AB, final, each period at the last test:**
+
+| net | AB known legs | ABC known legs | passes AB / ABC | share of tests from 200M passing, AB / ABC |
+|---|---|---|---|---|
+| GRU s2 | 0.80 | 0.96 | no / yes | 0.56 / 1.00 |
+| GRU s3 | 0.78 | 0.96 | no / yes | 0.68 / 1.00 |
+| LSTM s2 | 0.79 | 0.95 | no / yes | 0.54 / 0.98 |
+| LSTM s3 | 0.88 | 0.97 | **yes / yes** | 0.93 / 1.00 |
+| leaky s2 | 0.73 | 0.80 | no / yes | 0.00 / 0.73 |
+| leaky s3 | 0.44 | 0.70 | no / no | 0.00 / 0.00 |
+
+Each net has 41 tests from 200M on. Closure is above matched search in every passing period.
+
+- **RL generalises ABC from 90 training loops**: 5/6 at the last test, the gated cells in every test
+  from 200M on.
+- **AB, with 22 training loops, sits at the gate.** The gated cells' AB known legs average 0.80–0.87
+  from 200M on, so the last test passes AB in 1/6. Period by period, RL passes in 1/6, not the 4/6
+  of the 18:48 snapshot.
+- Each AB loop is seen about 4× as often as each ABC loop, yet AB is the weaker period. So the
+  number of distinct loops, not exposure, limits generalisation, as in ABCD.
+
+**DAgger on ABC/AB**, latest tests, 9 runs still training:
+
+| training loops | AB | ABC | both |
+|---|---|---|---|
+| 57: 22 AB + 35 ABC | 6/6 | 5/6: GRU s3 at 0.79 | 5/6 |
+| 112: 22 AB + 90 ABC | 6/6 | 6/6 | 6/6 |
+
+- DAgger generalises AB from 22 loops, where RL sits at the gate.
+- In the 57-loop set, ABC with 35 loops is the period at the gate. DAgger failed ABCD at 35 loops.
+
+**The confound and wave 9.** ABCD RL at 35 and 100 loops used backprop 32, and failed at 100
+(0/8). ABC/AB RL used backprop 64, which on ABCD at 605 loops cut the first pass from 145–350M
+steps to 60–90M. Wave 9 runs ABCD at 100 loops with backprop 64: RL × GRU, LSTM, leaky × seeds 2,
+3, 4e8 steps, `sbatch/runs_wave9_C1_L100_bptt64.txt`. Submitted 2026-10-14 11:27 as job 3766165;
+all 6 started at once. About 240 CPU-hours.
+
+**Figures**, interim, to be redrawn when waves 8 and 9 finish:
+- `figures/period_curves/2026-10-14_1136_C4_with_C1_35_100_agents` and
+  `2026-10-14_1137_C4_with_C1_35_100_observers`;
+- `figures/pass_rates/2026-10-14_1138_C4_vs_C1`;
+- `figures/supervised_curves/2026-10-14_1133_supervised_pilot_final_v2_passive`, the corrected
+  pilot grid. The 2026-10-13 1523 grid is kept.
+- The 1132/1133 period and pass-rate renders are superseded: their titles collide and their labels
+  overlap.
+
+**Open: what a pass is near the gate.** A net whose period hovers at 0.8 passes or fails by the luck
+of its last test. The gate's AB sample is about 128 episodes over 6 held-out loops. Undecided.
+
+## 2026-10-14 (later) — a run is judged on its last quarter
+
+**Decision** (user, 2026-10-14): a run passes when most of its tests in the last quarter of its
+budget pass, every period on its own. For the 4e8 runs that is from 300M steps, about 20 tests.
+`evaluate.run_passes`, with `tests/test_gate.py::test_a_run_passes_when_most_late_tests_pass`. The
+per-test gate in history rows is unchanged. Why: a period that hovers at 0.8 passed or failed on
+one test of about 128 episodes over 6 held-out loops.
+
+**What it changes**, every run in `trained_models/`, last test against the new rule:
+
+| runs | last test | last quarter |
+|---|---|---|
+| RL on ABC/AB, GRU and LSTM, backprop 64 | 1/4 | **4/4** |
+| stateful on ABC/AB, leaky | 0/2 | 1/2 |
+| window on ABCD at 100 loops, C1 | 1/4 | 0/4 |
+| window on ABCD at 100 loops, C2 | 0/4 | 1/4 |
+
+Nothing else changes; wave 9 has no late test yet.
+
+- **RL on ABC/AB passes in 4/6 nets, its gated cells, from 112 training loops.** ABC passes in every
+  late test, AB in 67–90% of them.
+- The observers on ABC/AB pass in 9/12.
+- The window arm at 100 ABCD loops stays at 1/12 in all.
+
+**Figures**, by the rule: `figures/pass_rates/2026-10-14_1155_C4_vs_C1_late`, and
+`figures/period_curves/2026-10-14_1156_C4_with_C1_35_100_{agents,observers}`, which shade the last
+quarter. The 1138 pass-rate figure, judged on the last test, and the 1136/1137 curves are
+superseded.
+
+## 2026-10-14 (afternoon) — animations of the best ABC/AB nets, by period
+
+**Request** (user): animations of good-performing AB/ABC nets on held-out tasks, across checkpoints.
+
+**Decisions** (user, 2026-10-14):
+- **Nets:** the best of each arm, by last-quarter held-out known legs for AB and then ABC:
+  - RL `rl_C4_lstm_Lnew_s3_bptt64`, 0.87 and 0.94;
+  - DAgger at 112 loops `dagger_C4_lstm_Lnew_s3_bptt64`, 0.96 and 0.96;
+  - DAgger at 57 loops `dagger_C4_lstm_L35_s3_bptt64`, 0.94 and 0.84;
+  - the window observer `window_C4_lstm_Lnew_s2`, accuracy 0.96 and 0.97.
+- **Layout:** one file per net, a held-out AB episode above a held-out ABC episode.
+- **Columns:** the same checkpoints for every net, the nearest in log steps to 0, 1, 3, 10, 30, 100
+  and 400M. There is no 3M checkpoint, so that column is 2M.
+- **Episodes:** held-out loop 0 of each period, AB 4→6 and ABC 2→7→8, with the same start node and
+  sampling seed at every checkpoint.
+
+**Built** (`animate.py`; methods 07):
+- `plot_period_animation`, run with `--by_period`, with `shared_checkpoints`, `watch`,
+  `shortest_prob` and `prob_strip`.
+- `watch` shows an observer watching her oracle walk; the walk is the same at every checkpoint.
+- `play` acts with DAgger's action head and takes a period.
+- Tests: 8 new in `tests/test_animate.py`. Quick suite: 134 passed.
+
+**Files**, `figures/animations/`, 32 s at 10 steps/s, 2270×1280:
+- `2026-10-14_1241_rl_C4_lstm_Lnew_s3_bptt64_loop0_by_period.mp4`;
+- `2026-10-14_1241_window_C4_lstm_Lnew_s2_loop0_by_period.mp4`;
+- `2026-10-14_1328_dagger_C4_lstm_Lnew_s3_bptt64_loop0_by_period.mp4`: solved by 10M steps, with
+  known legs at that test 0.94 for AB and 0.92 for ABC;
+- `2026-10-14_1402_dagger_C4_lstm_L35_s3_bptt64_loop0_by_period.mp4`, 57 loops: as fast, 0.81 and
+  0.87 at 10M. ABC, with 35 loops, stays near the gate, 0.85 at 400M.
+
+**What they show**, from frames at steps 250 and 310 and the recorded predictions:
+- **RL:**
+  - the strip, p(shortest move) at nodes, rises from 0.25–0.5 untrained to about 1 from 30M on;
+  - its tests' known legs rise from 0.18 to 0.88 for AB, and from 0.16 to 0.97 for ABC;
+  - rewards in the first 310 steps rise from 13 untrained to 72 at 400M, in both periods.
+- **Window observer:**
+  - the predicted next-reward node is spread over the maze up to 2M steps, and sits on the goal
+    from 10M;
+  - at 400M on AB it is wrong, with p(true goal) < 0.5, during the first lap, steps 0–19, before
+    the loop can be known; at step 106; and at steps 215–233.
+  - The last stretch spans the episode's longest gap between rewards, 21 steps from 201 to 222. It
+    goes on after the reward at 222, so a 25-step window losing the last reward does not explain
+    it. Not analysed.
+
+## 2026-10-14 (afternoon) — results page
+
+- **Page:** "ABCD RNN results", https://claude.ai/artifact/6Lyw4m2XXEy3wN1CXajfTh, private. It is
+  built like the round-2 spatial page:
+  - a summary table of counts of nets by the last-quarter rule;
+  - sections for who generalises, ABC/AB, goal-rank subspaces, mechanism and not established;
+  - 21 figures and 4 videos.
+- **Source:** the scratchpad `rnn_results/`, with `index.html`, downscaled figure copies in `fig/`
+  and video posters in `vid/`. The originals are untouched.
+- **Counts:** recomputed with `evaluate.run_passes` from the history files at 13:55.
+- **Updates** are republished to the same link: the 57-loop DAgger animation when it renders, and
+  wave 9 when it finishes.
+- Version 2, 14:15: the 57-loop DAgger animation added.
+- Version 3: a section, "Four ways to train the same networks", comparing A2C, DAgger and the two observers row by row: who moves, input, output, training signal, memory span, gate, loops needed, ABC/AB, and how 'now' holds the goal.
+- Version 4: a section, "Four kinds of recurrent unit", comparing vanilla, leaky, GRU and LSTM: the update rule, activity range, how memory is held, parameters, and results by cell, with the figures' cell colours.
+- Version 5 (2026-10-15): a section, "How the readouts work". It sets out how the rank planes are found, the stricter rank_basis and oblique coordinates; the three tests that next+2 is written from the input rather than wrapped, with the lesion at three legs on, C1 +0.01 and C2 −0.02; the four measures of vector against identity; and how to read the objective figure's grey and coloured maps. The coloured grid is the grey one turned 172–179°, scaled by the ratio.
+
+## 2026-10-15 — wave 9 final; ABC/AB stage A: one conveyor or two?
+
+### Wave 9: RL on ABCD at 100 loops with backprop 64 (job 3766165)
+
+All 6 runs finished at 400M. By the last-quarter rule (21 tests each), **0/6 pass**, so backprop
+length does not explain why RL passes ABC/AB from 112 loops (4/6) but not ABCD at 100.
+
+Mean held-out known legs over the late tests, backprop 64 against the earlier backprop 32:
+
+| cell | s2 | s3 |
+|---|---|---|
+| GRU | 0.64 (0.59) | 0.64 (0.66) |
+| LSTM | 0.78 (0.58), 1 of 21 late tests passed | 0.70 (0.66) |
+| leaky | 0.51 (0.49) | 0.48 (0.48) |
+
+- Training-loop curves sit at 0.9–1.0 and closure near 0: the memorisation signature.
+- Figures: `pass_rates/2026-10-15_1359_C4_vs_C1_final` and
+  `period_curves/2026-10-15_1359_C4_with_C1_35_100_final_{agents,observers}`.
+
+### Stage A: shared or separate conveyors for AB and ABC
+
+**Question** (user): are there units that gate between the two periodicities, each running on its
+own? Or a complicated intermixture that handles both at once? Stage A asks the first part: whether
+the goal-rank planes are shared by the periods. Method: [methods 11](methods/11_mixed_periods.md).
+
+**Nets** (user, 2026-10-15), all passing in both periods by the last-quarter rule:
+- DAgger GRUs and LSTMs at 112 loops (level new) and at 57 (level 35), s2 and s3: 8;
+- RL GRUs and LSTMs at 112, s2 and s3: 4;
+- observers: window GRU s2 and s3, stateful GRU s2: 3.
+
+**Recordings** (`rollout.py --balance`, new):
+- held-out: 240 AB episodes (6 loops × 40) and 242 ABC (22 × 11);
+- training loops (`--split train`, new): 374 AB (22 × 17) and 360 ABC (90 × 4) at level new, or 385
+  (35 × 11) at level 35.
+- Agents act with 1/6 random moves; observers watch the full-knowledge oracle.
+
+**Why the planes are fitted on training loops.** Their precision is set by the number of loops,
+not of episodes. First angle between planes from two halves of the loops:
+
+| recording | now | next | next+1 | next+2 |
+|---|---|---|---|---|
+| C1 RL GRU s2, 151 loops | 10.7 | 16.0 | 17.2 | 16.0 |
+| the same at half the episodes | 10.9 | 14.2 | 15.5 | 16.3 |
+| C1 RL GRU s2, 22 of its loops | 43.2 | 36.5 | 39.3 | 43.3 |
+| C1 DAgger GRU s2, 22 of its loops | 17.3 | 22.2 | 45.7 | 59.2 |
+| C4 DAgger GRU s2, ABC's 22 held-out loops | 28.9 | 37.4 | 64.7 | |
+| C4 DAgger GRU s2, ABC's 90 training loops | 9.6 | 12.9 | 21.2 | |
+
+- So each period's planes (the frame) come from the run's training loops, and every measurement is
+  on held-out loops.
+- Held-out maps fill their own period's frame at 0.64–0.94 of the training loops' maps (the frame
+  check).
+- AB is read through linear maps of the maze coordinates. Its 6 held-out loops give 12 combinations
+  of goals, too few for node-by-node planes (planted shared conveyor: split halves 33–38 degrees).
+
+**Planted calibration** (`run_periods.py --planted`, the whole pipeline at the nets' settings; full
+table in methods 11).
+- **shared:** AB now and next in ABC now and next at 1.01 and 1.09; AB next in next+1 at 0.13.
+- **top:** aligned at the goal just reached; AB next in next+1 at 1.02, in next at 0.11.
+- **separate:** 0.08–0.26.
+- **mixed:** each plane half shared; 0.48 and 0.64.
+
+**AB's held-out goals in ABC's frame** (ratio to ABC's own held-out map in that plane; cosine of
+the maps in brackets):
+
+| nets | ABC's own cross-talk | AB now in now | AB now in next | AB next in next | AB next in next+1 |
+|---|---|---|---|---|---|
+| DAgger GRU and LSTM, 112 loops (4) | 0.20–0.29 | 0.71–0.78 (0.99) | 0.66–0.76 (0.95–0.97) | 0.51–0.79 (0.94–1.00) | 0.72–0.90 |
+| the same, AB maps from AB's 22 training loops | 0.06–0.12 | 0.80–0.87 | 0.37–0.44 | 0.53–0.76 | 0.76–0.95 |
+| DAgger GRU and LSTM, 57 loops (4) | 0.72–0.88 | 0.70–0.81 | 0.54–0.68 | 0.76–0.93 | 0.80–1.22 |
+| RL (4), window (2), stateful (1) | 0.81–1.92 | — | — | — | — |
+
+- **ABC's goals in AB's frame**, the four nets at 112 loops:
+  - ABC now in AB now 0.98–1.18;
+  - ABC next in AB now 0.33–0.43, and in AB next 0.45–0.53;
+  - ABC next+1 in AB next 0.91–1.07.
+- **Where the frames are clean** (the four DAgger nets at 112 loops), AB's goals sit in ABC's
+  planes with ABC's map orientation. It is not 'separate'.
+  - AB's 'now' is mostly in ABC's 'now', with a part in ABC's 'next'.
+  - AB's 'next', the goal just reached, is in both ABC's 'next' and ABC's 'next+1'.
+  - Neither shared alignment fits by itself: the planted 'shared' puts 0.04 of AB's now into
+    ABC's next, and the planted 'top' puts 0.11 of AB's next into ABC's next.
+  - The maps from AB's 22 training loops lower AB now's part in ABC's next from 0.66–0.76 to
+    0.37–0.44. Part of it was noise from 6 loops, but it stays above the cross-talk. The rest holds.
+  - Maps from every step after the first lap, rather than each rank's thirds, give the same within
+    0.1.
+- **RL, window and stateful nets cannot be read rank by rank.** ABC's own goals spread over its
+  planes (cross-talk 0.81–1.92). The RL nets' ABC planes lie 14–35 degrees apart (GRUs 14–21),
+  against 43–85 in the DAgger GRUs (55–85 at 112 loops), and the RL GRUs' split halves 13–17. Their
+  ranks do not sit in separate planes.
+- **The 57-loop DAgger nets** follow the 112-loop pattern, but their 35-loop frames carry cross-talk
+  0.72–0.88 on held-out loops (0.34–0.45 on training loops). They are read with caution.
+
+**Models** (held-out R², fitted on the training loops; goals ahead shared at 'now', shared at the
+goal just reached, or split):
+
+| nets | shared | top | split |
+|---|---|---|---|
+| DAgger, 112 loops (4) | 0.128–0.204 | 0.133–0.206 | 0.065–0.189 |
+| DAgger, 57 loops (4) | 0.058–0.134 | 0.066–0.141 | −0.001–0.115 |
+| RL (4) | −0.034–0.119 | −0.025–0.118 | −0.211–0.043 |
+| window (2), stateful (1) | 0.385–0.403 | 0.387–0.409 | 0.404–0.407 |
+
+- 'top' ≥ 'shared' > 'split' in all 8 DAgger nets. Shared ≈ top ≫ split in the 4 RL nets.
+- The observers come out about equal, with split ahead by 0.003–0.019 in the window nets.
+- Split is worst on AB, whose blocks it fits from 22 loops: 0.03–0.14 below shared in DAgger and
+  0.15–0.36 in RL. On ABC it is 0.01–0.02 better than shared in the 112-loop DAgger nets.
+
+**The period itself.**
+- **Decoded** from held-out activity after the first lap (mean of the two periods' accuracies;
+  chance 0.5; planted 1.00):
+  - DAgger 0.54–0.77, RL 0.74–0.84, window 0.88–0.98, stateful 0.67.
+- **The period axis** lies 0.16–0.47 inside the frames' span in DAgger, 0.47–0.75 in RL (chance 0.08).
+- **Units the period explains** beyond the goals ahead and the progress through the leg (p < 0.05
+  against 200 shuffles of loop labels, fitted on training loops and scored on held-out ones; 0.05
+  expected):
+
+  | nets | offset | change of goal tuning |
+  |---|---|---|
+  | DAgger GRU | 0.14–0.33 | 0.16–0.31 |
+  | DAgger LSTM | 0.08–0.20 | 0.05–0.12 |
+  | RL | 0.08–0.17 | 0.02–0.07 |
+  | window | 0.30–0.39 | 0.45–0.50 |
+  | stateful | 0.29 | 0.32 |
+
+  The planted cells, with an explicit period axis: offsets 0.92–0.97; tuning 0.06 when shared, 0.26
+  when separate.
+- **Single units belonging to a period:** the spread of the units' share in ABC beats 200 rotations
+  of the unit basis in the DAgger GRUs at 112 loops (0.137 and 0.162 against 0.11; p 0.005), and in
+  DAgger LSTM s3 at 112 (p 0.015) and stateful (p 0.015). It does not in RL (p 0.12–1.00), the window
+  nets (p 0.12–0.19) or the 57-loop LSTMs (p 0.32–0.53).
+
+**What a reward writes.** On held-out reward steps of each period:
+- the place writes maps into the same ABC planes in both periods, mostly into 'now' (the vector to
+  the goal), then 'next', then 'next+1';
+- no net has a period-specific write target.
+
+**Jacobians at reward steps**, the 112-loop DAgger GRUs, in ABC's frame:
+- the next → now block is larger at AB rewards (1.12 in s2) than at ABC rewards (0.64), and next+1
+  → next is 0.40 and 0.32;
+- the diagonal blocks stay large at both (now 1.47 and 1.11). Read in stage B.
+
+**Reconstruction:** every net's sampled steps reproduce its recording to ≤ 0.0018 (float16). That
+includes the window observers, whose step starts from the state inside the window
+(`periods.window_previous`), and the LSTMs, whose full state is now recorded.
+
+**Reading.**
+- **Shared or separate:** shared. No net has a conveyor per period. In the nets whose ranks can be
+  read, AB's goals are held in ABC's planes with ABC's maps.
+- **Not in one clean alignment, though.** Each of AB's two goals spreads over two neighbouring ABC
+  planes, and the model aligned at the goal just reached fits best.
+- **A reading to test** (stage B, and a planted superposition):
+  - In ABC, a prospective conveyor (the goal 0, 1, 2 ahead) and a retrospective one (the goal
+    reached 1, 2, 3 rewards ago) put every goal in the same plane, so one period cannot tell them
+    apart. In AB they come apart.
+  - The prospective conveyor puts AB's now and next in ABC's now and next.
+  - The retrospective one puts AB's next (just reached) in ABC's next+1, and AB's now (reached two
+    rewards ago) in ABC's next.
+  - The four DAgger nets carry both, with the prospective stronger for 'now' and the retrospective
+    for 'next'.
+- **The period is only weakly explicit** after the first lap (decoded at 0.54–0.84 in the agents),
+  and a few DAgger GRUs have units that lean to one period.
+- **Not established:** a gate between the periods (stage C); single units in the RL nets; the
+  superposition reading, which needs its own planted test.
+
+**Outputs.**
+- `data/results/periods_<run>_v1.{npz,json}` for the 15 nets, and `periods_planted_<mode>_v1` for
+  the 4 modes;
+- figures `mixed_periods/2026-10-15_1607_{summary,transfer}_v1`; the interim 1530, 1533 and 1536
+  versions are superseded;
+- `rollouts/<run>_{slip,oracle}.npz` (balanced) and `<run>_{slip,oracle}_train.npz`.
+
+**Code.**
+- `analysis/periods.py`, `run_periods.py`;
+- `connectivity.rank_basis(period=)` and `rank_mask`; `features.distinct_goal_ahead`;
+- `rollout.py --balance --split`; `synthetic.PlantedPeriodCell`, `period_context`;
+- `plotting.plot_periods_summary` and `plot_periods_transfer`.
+- Tests: `tests/test_mixed_periods.py` (24 passed, 55 s).
+- The C1 bases are bit-identical to the earlier code in one session; the stored v6 files differ by
+  2e-15 (BLAS threads).

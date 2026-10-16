@@ -14,6 +14,7 @@ A record (rollout.py) holds (n_steps, n_episodes) arrays. From it we compute, pe
     node_at_lag     last_node `lag` steps ago                                 (time)
     node_at_phase   last_node when u was `lag` thirds of a leg ago           (task space)
     goal_ahead      place of the goal k goals ahead of the current target    (egocentric)
+                    (distinct_goal_ahead: -1 where k reaches the episode's own period)
     goal_slot       place of goal j = A, B, C.. and the pointer              (absolute; a null)
 All are integer arrays with -1 where undefined.
 """
@@ -81,6 +82,13 @@ def goal_ahead(record, k):
     idx = (record['goal_idx'] + k) % record['periods'][None, :]
     episodes = np.arange(idx.shape[1])[None, :]
     return record['goals'][episodes, idx]
+
+
+def distinct_goal_ahead(record, k):
+    """goal_ahead, but -1 where k reaches the episode's own period: in a loop of P goals the goal P
+    ahead is the current one again (in AB, 'next+1' is 'now'), so a design for loops of two periods
+    leaves that block empty rather than counting the goal twice"""
+    return np.where(k < record['periods'][None, :], goal_ahead(record, k), -1)
 
 
 def goal_slot(record, j):

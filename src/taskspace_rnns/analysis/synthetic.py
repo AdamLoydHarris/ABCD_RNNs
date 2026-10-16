@@ -22,6 +22,9 @@ A planted network for the connectivity gate (PlantedConveyorCell): a hand-built 
 dynamics are a conveyor of goal maps, so its Jacobians and input sweep have a known answer. Its
 'now' plane holds the goal's location, or (now='move', 'place', 'stored') the vector from the
 agent to the goal, kept by one of three mechanisms (now_vector.py's gate).
+
+The same for loops of two periods (PlantedPeriodCell, periods.py's gate): a conveyor per period
+whose planes are shared by the periods, aligned at the goal just reached, separate, or half shared.
 """
 # %%
 import numpy as np
@@ -38,14 +41,16 @@ CODES = ('lag_rotated', 'lag_aligned', 'step_lag', 'place', 'slots', 'conveyor')
 MOVE_DIRS = np.array([[0, 1], [0, -1], [1, 0], [-1, 0]])      # up, down, right, left (maze_env.ACTIONS), as (x, y)
 
 
-def planted_behaviour(condition='C1', n_loops=6, n_episodes=20, n_steps=320, slip=1 / 6, seed=0, teacher='belief'):
-    """Oracle episodes on held-out loops, with random moves: the belief oracle, or (teacher='full')
-    her full-knowledge oracle, which the passive observers watch in training. Returns record, maze."""
+def planted_behaviour(condition='C1', n_loops=6, n_episodes=20, n_steps=320, slip=1 / 6, seed=0, teacher='belief',
+                      split='test', level='new'):
+    """Oracle episodes on held-out loops (or a level's training loops, split='train'), with random
+    moves: the belief oracle, or (teacher='full') her full-knowledge oracle, which the passive
+    observers watch in training. Returns record, maze."""
     cond = CONDITIONS[condition]
     maze = build_maze(cond['maze'])
     rng = np.random.default_rng(seed)
-    task_set = make_task_set(maze, cond['periods'], 'new')
-    goals, periods, loop_id = make_held_out_episodes(task_set, maze, n_loops, n_episodes, rng)
+    task_set = make_task_set(maze, cond['periods'], level)
+    goals, periods, loop_id = make_held_out_episodes(task_set, maze, n_loops, n_episodes, rng, split)
 
     env = MazeEnv(maze, len(goals), seed=seed)
     belief = BeliefOracle(cond['periods'])
@@ -239,3 +244,80 @@ class PlantedConveyorCell(Cell):
             shifted = torch.cat([(r * loaded + (1 - r) * kept)[:, None], shifted[:, 1:]], dim=1)
         drive = x @ self.E
         return torch.cat([shifted.reshape(-1, 2 * P)] + extra, dim=1) @ Q.T + 0.5 * rest + drive - (drive @ Q) @ Q.T
+
+
+PERIOD_MODES = ('shared', 'top', 'separate', 'mixed')
+
+
+def period_context(record, periods=(2, 3)):
+    """(T, E, 2) one-hot of each episode's period at every step: what PlantedPeriodCell is told,
+    appended to the network input, in place of inferring it"""
+    ctx = (record['periods'][:, None] == np.array(periods)[None, :]).astype(np.float32)
+    return np.broadcast_to(ctx[None], record['reward'].shape + (len(periods),)).copy()
+
+
+class PlantedPeriodCell(Cell):
+    """
+    A hand-built conveyor for loops of two periods (C4: AB and ABC), ground truth for the gate of
+    analysis/periods.py (tests/test_mixed_periods.py). The period is given, not inferred: the input
+    ends with the episode's period one-hot (period_context). In a loop of P goals, P rank planes run
+    as in PlantedConveyorCell (wrap='write'): on a reward step they shift down a rank and the current
+    place is written into rank P-1; otherwise they hold. Where each period's planes lie is the mode:
+        shared    one set: now and next are the same planes in both periods; next+1 is ABC's alone
+        top       one set aligned at the goal just reached: AB's next is ABC's next+1, and ABC's next
+                  is its own
+        separate  a set for each period, orthogonal to the other's
+        mixed     each plane half shared and half its period's own: the two periods' 'now' planes lie
+                  60 degrees apart
+    The period also drives one axis of the state (+1 in the longer loops, -1 in the shorter), outside
+    the planes. The rest of the state decays by half and is driven by a random embedding of the
+    input, as in PlantedConveyorCell. The planes and the period axis lie along random orthonormal
+    directions, or on single units (aligned=True).
+    """
+
+    def __init__(self, maze, n_in, mode='shared', periods=(2, 3), n_hidden=128, aligned=False, seed=0):
+        super().__init__()
+        rng = np.random.default_rng(seed)
+        self.n_hidden = self.state_size = n_hidden
+        self.n_places, self.periods = maze['n_places'], periods
+        a, b = periods
+        n_axes = 2 * (2 * b + a) + 1
+        Q = np.eye(n_hidden)[:, :n_axes] if aligned else np.linalg.qr(rng.standard_normal((n_hidden, n_axes)))[0]
+        planes = Q[:, :-1].T.reshape(-1, 2, n_hidden)                # orthonormal rows, 2 per plane
+        shared, own = planes[:b], {a: planes[b:b + a], b: planes[b + a:]}
+        for P in periods:
+            if mode == 'shared':
+                rows = shared[:P]
+            elif mode == 'top':
+                rows = shared[[0] + [k + b - P for k in range(1, P)]]
+            elif mode == 'separate':
+                rows = own[P]
+            else:
+                rows = (shared[:P] + own[P]) / np.sqrt(2)
+            self.register_buffer(f'Q{P}', torch.tensor(rows.reshape(-1, n_hidden).T, dtype=torch.float32))
+        rc = maze['coords'].astype(float)
+        xy = np.column_stack([rc[:, 1], -rc[:, 0]])
+        xy = (xy - xy[:maze['n_nodes']].mean(0)) / xy[:maze['n_nodes']].std() + 2.0   # no node codes as empty
+        xy[maze['n_nodes']:] = 0                                      # the write: nodes only
+        n_real = n_in - len(periods)
+        self.register_buffer('place_xy', torch.tensor(xy, dtype=torch.float32))
+        self.register_buffer('E', torch.tensor(rng.standard_normal((n_real, n_hidden)) / np.sqrt(n_real), dtype=torch.float32))
+        self.register_buffer('psi', torch.tensor(Q[:, -1], dtype=torch.float32))
+        self.register_buffer('sign', torch.tensor([-1.0, 1.0]))
+        self.anchor = nn.Parameter(torch.zeros(1))                     # init_state reads the device from a parameter
+
+    def step(self, x, state):
+        m, n = len(self.periods), self.n_places
+        real, ctx = x[:, :-m], x[:, -m:]
+        reward = real[:, n, None, None]
+        write = real[:, :n] @ self.place_xy
+        drive = real @ self.E + (ctx @ self.sign)[:, None] * self.psi
+        planes, held, drive_in = 0, 0, 0
+        for i, P in enumerate(self.periods):
+            Q, on = getattr(self, f'Q{P}'), ctx[:, i:i + 1]
+            c = (state @ Q).reshape(-1, P, 2)
+            shifted = (1 - reward) * c + reward * torch.cat([c[:, 1:], write[:, None]], dim=1)
+            planes = planes + on * (shifted.reshape(-1, 2 * P) @ Q.T)
+            held = held + on * ((state @ Q) @ Q.T)
+            drive_in = drive_in + on * ((drive @ Q) @ Q.T)
+        return planes + 0.5 * (state - held) + drive - drive_in

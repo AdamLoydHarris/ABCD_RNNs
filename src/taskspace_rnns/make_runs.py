@@ -21,8 +21,10 @@ Write the runs file for one wave: one line per SLURM array task, "<module> <args
              training loops (use --seeds 2,3: 12 runs)
     wave 8   C4 with DAgger at levels 35 and new, and RL at new as the control, x gru, lstm, leaky,
              all with --bptt 64 (use --seeds 2,3: 18 runs)
+    wave 9   RL on C1 at level 100 with --bptt 64 x gru, lstm, leaky: the backprop-matched ABCD
+             control for C4's RL runs (use --seeds 2,3: 6 runs)
 
-Waves 2 and 4-8 carry --resume, so a timed-out task can simply be resubmitted: it continues from
+Waves 2 and 4-9 carry --resume, so a timed-out task can simply be resubmitted: it continues from
 its last checkpoint, and a finished one exits. --unfinished lists the tasks still to do.
 
 Example:
@@ -93,6 +95,11 @@ def wave_lines(wave, total_steps, seeds=range(10), activity_l2=None, conditions=
         rl_c4 = [rl.format('C4', cell, 'new', seed, total_steps) + ' --bptt 64'
                  for cell, seed in itertools.product(('gru', 'lstm', 'leaky'), seeds)]
         return dagger + rl_c4
+    if wave == 9:
+        # ABCD at 100 loops failed in RL with backprop 32 (0/8); C4's RL runs pass from 112 loops with
+        # backprop 64. The same backprop on ABCD tells loop count from backprop length (2026-10-13)
+        return [rl.format('C1', cell, '100', seed, total_steps) + ' --bptt 64'
+                for cell, seed in itertools.product(('gru', 'lstm', 'leaky'), seeds)]
     if wave == 4:
         return [rl.format(cond, 'leaky', level, seed, total_steps) + f' --activity_l2 {activity_l2:g}'
                 for cond, level, seed in itertools.product(GRID_CONDITIONS, levels, seeds)]
