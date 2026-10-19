@@ -25,6 +25,8 @@ agent to the goal, kept by one of three mechanisms (now_vector.py's gate).
 
 The same for loops of two periods (PlantedPeriodCell, periods.py's gate): a conveyor per period
 whose planes are shared by the periods, aligned at the goal just reached, separate, or half shared.
+PlantedEventCell is told the period only at the step that reveals it (stage C's gate), and can gate
+its reward shift with a unit (the gating analysis's gate).
 """
 # %%
 import numpy as np
@@ -246,7 +248,7 @@ class PlantedConveyorCell(Cell):
         return torch.cat([shifted.reshape(-1, 2 * P)] + extra, dim=1) @ Q.T + 0.5 * rest + drive - (drive @ Q) @ Q.T
 
 
-PERIOD_MODES = ('shared', 'top', 'separate', 'mixed')
+PERIOD_MODES = ('shared', 'top', 'separate', 'mixed', 'both')
 
 
 def period_context(record, periods=(2, 3)):
@@ -269,25 +271,33 @@ class PlantedPeriodCell(Cell):
         separate  a set for each period, orthogonal to the other's
         mixed     each plane half shared and half its period's own: the two periods' 'now' planes lie
                   60 degrees apart
-    The period also drives one axis of the state (+1 in the longer loops, -1 in the shorter), outside
-    the planes. The rest of the state decays by half and is driven by a random embedding of the
-    input, as in PlantedConveyorCell. The planes and the period axis lie along random orthonormal
-    directions, or on single units (aligned=True).
+        both      one set, holding the shorter loop's goals both ahead (prospective, aligned at 'now')
+                  and behind (retrospective, aligned at the goal just reached), which in the longer
+                  loop are the same: in AB, now in S0, (next + now) / sqrt 2 in S1, next in S2. At an AB
+                  reward the new 'now' is extracted from S1 (source='next': sqrt 2 S1 - S0) or taken
+                  from S2 (source='next+1'); the place goes into S2, and S1 is rebuilt
+    The period also drives one axis of the state (+context in the longer loops, -context in the
+    shorter), outside the planes; context=0 leaves the period only in what the planes hold. The rest
+    of the state decays by half and is driven by a random embedding of the input, as in
+    PlantedConveyorCell. The planes and the period axis lie along random orthonormal directions, or
+    on single units (aligned=True: the period axis is unit 2 (2 b + a), 16 for AB and ABC).
     """
 
-    def __init__(self, maze, n_in, mode='shared', periods=(2, 3), n_hidden=128, aligned=False, seed=0):
+    def __init__(self, maze, n_in, mode='shared', periods=(2, 3), n_hidden=128, aligned=False, source='next', seed=0,
+                 context=1.0):
         super().__init__()
         rng = np.random.default_rng(seed)
         self.n_hidden = self.state_size = n_hidden
-        self.n_places, self.periods = maze['n_places'], periods
+        self.n_places, self.periods, self.mode, self.source, self.context = maze['n_places'], periods, mode, source, context
         a, b = periods
+        self.n_planes = {a: b if mode == 'both' else a, b: b}
         n_axes = 2 * (2 * b + a) + 1
         Q = np.eye(n_hidden)[:, :n_axes] if aligned else np.linalg.qr(rng.standard_normal((n_hidden, n_axes)))[0]
         planes = Q[:, :-1].T.reshape(-1, 2, n_hidden)                # orthonormal rows, 2 per plane
         shared, own = planes[:b], {a: planes[b:b + a], b: planes[b + a:]}
         for P in periods:
-            if mode == 'shared':
-                rows = shared[:P]
+            if mode in ('shared', 'both'):
+                rows = shared[:self.n_planes[P]]
             elif mode == 'top':
                 rows = shared[[0] + [k + b - P for k in range(1, P)]]
             elif mode == 'separate':
@@ -311,13 +321,103 @@ class PlantedPeriodCell(Cell):
         real, ctx = x[:, :-m], x[:, -m:]
         reward = real[:, n, None, None]
         write = real[:, :n] @ self.place_xy
-        drive = real @ self.E + (ctx @ self.sign)[:, None] * self.psi
+        drive = real @ self.E + self.context * (ctx @ self.sign)[:, None] * self.psi
         planes, held, drive_in = 0, 0, 0
         for i, P in enumerate(self.periods):
-            Q, on = getattr(self, f'Q{P}'), ctx[:, i:i + 1]
-            c = (state @ Q).reshape(-1, P, 2)
-            shifted = (1 - reward) * c + reward * torch.cat([c[:, 1:], write[:, None]], dim=1)
-            planes = planes + on * (shifted.reshape(-1, 2 * P) @ Q.T)
+            Q, on, K = getattr(self, f'Q{P}'), ctx[:, i:i + 1], self.n_planes[P]
+            c = (state @ Q).reshape(-1, K, 2)
+            if K > P:                                          # 'both', the shorter loop
+                now = np.sqrt(2) * c[:, 1] - c[:, 0] if self.source == 'next' else c[:, 2]
+                new = torch.stack([now, (write + now) / np.sqrt(2), write], dim=1)
+            else:
+                new = torch.cat([c[:, 1:], write[:, None]], dim=1)
+            shifted = (1 - reward) * c + reward * new
+            planes = planes + on * (shifted.reshape(-1, 2 * K) @ Q.T)
             held = held + on * ((state @ Q) @ Q.T)
             drive_in = drive_in + on * ((drive @ Q) @ Q.T)
         return planes + 0.5 * (state - held) + drive - drive_in
+
+
+EVENT_MODES = ('upshift', 'both', 'recency')
+
+
+def event_context(record):
+    """(T, E, 3) what PlantedEventCell is told: the period from t* on (AB, ABC one-hot; nothing
+    before it), and a switch, 1 at t* in ABC episodes (features.disambiguation_steps)"""
+    t_star, _ = F.disambiguation_steps(record)
+    ctx = np.zeros(record['reward'].shape + (3,), dtype=np.float32)
+    for e in np.flatnonzero(t_star >= 0):
+        longer = int(record['periods'][e] == record['periods'].max())
+        ctx[t_star[e]:, e, longer] = 1
+        ctx[t_star[e], e, 2] = longer
+    return ctx
+
+
+class PlantedEventCell(Cell):
+    """
+    A hand-built conveyor for AB and ABC that, like the nets, is not told the period until the
+    step that reveals it, t* (the input ends with event_context). Three planes S0 (now), S1, S2 serve
+    both periods. Until t*, and in AB after it, it runs as AB; in ABC from t* on as ABC (S0 <- S1,
+    S1 <- S2, S2 <- the place, at each reward). The mode sets how AB holds its goals, and so what the
+    unrewarded arrival at A in ABC must change:
+        upshift   AB's now in S0, next in S1; at t* in ABC, A moves up from S0 into S1 and B from S1
+                  into S2, and S0 is cleared for the search
+        both      AB's goals ahead and behind at once, as PlantedPeriodCell's 'both' (now in S0,
+                  (next + now) / sqrt 2 in S1, next in S2); at t*, S1 becomes A and S0 is cleared
+        recency   AB held by recency plus a target: S2 the goal just reached, S1 the one before, S0
+                  the target, which in AB is the one before; at t* only S0 is cleared
+    A gate unit (the last unit) holds the known period (-1 AB, +1 ABC, 0 before t*). With gate = k,
+    the reward shift into S0 is multiplied by 1 + k times the gate unit's activity at t-1 (or, with
+    gate_input=True, by the period in the input at t: gated by the input, not by a unit). The period
+    also drives one axis outside the planes; the rest of the state decays by half and is driven by a
+    random embedding of the input, as in PlantedConveyorCell.
+    """
+
+    def __init__(self, maze, n_in, mode='recency', gate=0.0, gate_input=False, n_hidden=128, seed=0):
+        super().__init__()
+        rng = np.random.default_rng(seed)
+        self.n_hidden = self.state_size = n_hidden
+        self.n_places, self.mode, self.gate, self.gate_input = maze['n_places'], mode, gate, gate_input
+        Q = np.zeros((n_hidden, 7))
+        Q[:-1] = np.linalg.qr(rng.standard_normal((n_hidden - 1, 7)))[0]   # nothing on the gate unit
+        rc = maze['coords'].astype(float)
+        xy = np.column_stack([rc[:, 1], -rc[:, 0]])
+        xy = (xy - xy[:maze['n_nodes']].mean(0)) / xy[:maze['n_nodes']].std() + 2.0   # no node codes as empty
+        xy[maze['n_nodes']:] = 0
+        n_real = n_in - 3
+        E = rng.standard_normal((n_real, n_hidden)) / np.sqrt(n_real)
+        E[:, -1] = 0
+        self.register_buffer('Q', torch.tensor(Q[:, :6], dtype=torch.float32))
+        self.register_buffer('psi', torch.tensor(Q[:, 6], dtype=torch.float32))
+        self.register_buffer('place_xy', torch.tensor(xy, dtype=torch.float32))
+        self.register_buffer('E', torch.tensor(E, dtype=torch.float32))
+        self.anchor = nn.Parameter(torch.zeros(1))
+
+    def step(self, x, state):
+        n = self.n_places
+        real, ctx = x[:, :-3], x[:, -3:]
+        reward, write = real[:, n, None, None], real[:, :n] @ self.place_xy
+        known_abc, switch = ctx[:, 1:2, None], ctx[:, 2:3, None]
+        sign = ctx[:, 1] - ctx[:, 0]
+        c = (state @ self.Q).reshape(-1, 3, 2)
+        if self.mode == 'upshift':
+            ab = torch.stack([c[:, 1], write, c[:, 2]], dim=1)
+            jump = torch.stack([0 * c[:, 0], c[:, 0], c[:, 1]], dim=1)
+        elif self.mode == 'both':
+            now = np.sqrt(2) * c[:, 1] - c[:, 0]
+            ab = torch.stack([now, (write + now) / np.sqrt(2), write], dim=1)
+            jump = torch.stack([0 * c[:, 0], c[:, 0], c[:, 2]], dim=1)
+        else:
+            ab = torch.stack([c[:, 2], c[:, 2], write], dim=1)
+            jump = torch.stack([0 * c[:, 0], c[:, 1], c[:, 2]], dim=1)
+        abc = torch.cat([c[:, 1:], write[:, None]], dim=1)
+        new = (1 - known_abc) * ab + known_abc * abc
+        g = sign if self.gate_input else state[:, -1]
+        m = (1 + self.gate * g)[:, None]
+        new = torch.cat([(m * new[:, 0] + (1 - m) * c[:, 0])[:, None], new[:, 1:]], dim=1)
+        planes = (1 - reward) * c + reward * new
+        planes = (1 - switch) * planes + switch * jump
+        drive = real @ self.E + sign[:, None] * self.psi
+        rest = state - (state @ self.Q) @ self.Q.T
+        out = planes.reshape(-1, 6) @ self.Q.T + 0.5 * rest + drive - (drive @ self.Q) @ self.Q.T
+        return torch.cat([out[:, :-1], sign[:, None]], dim=1)

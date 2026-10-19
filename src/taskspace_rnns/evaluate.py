@@ -231,6 +231,19 @@ def run_passes(rows, total_steps, period=None):
     return bool(np.mean(verdicts) > 0.5)
 
 
+def late_scores(rows, total_steps):
+    """A run's held-out test scores averaged over its tests from LATE of its budget on, by period for a
+    mix of loop lengths ({'2': {...}, '3': {...}}), else {None: {...}}: every numeric entry of the tests
+    (known_shortest, closure_shortest, reward_per_100; an observer's accuracy)"""
+    collected = {}
+    for test in (r['test'] for r in rows if r['steps'] >= LATE * total_steps):
+        for P, score in (test['by_period'].items() if 'by_period' in test else [(None, test)]):
+            for key, value in score.items():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    collected.setdefault(P, {}).setdefault(key, []).append(value)
+    return {P: {k: float(np.nanmean(v)) for k, v in d.items()} for P, d in collected.items()}
+
+
 def score_agent(record, maze):
     """Performance summary and gate verdict for one set of held-out episodes; for a mix of loop
     lengths (C3, C4), also each length's own summary under 'by_period'"""

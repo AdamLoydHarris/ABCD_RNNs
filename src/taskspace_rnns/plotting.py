@@ -1358,7 +1358,8 @@ def plot_objective(results, arms, maze):
 
 # ── two loop lengths in one net (run_periods.py) ──────────────────────────────
 CELL_MARKERS = {'gru': 'o', 'lstm': 's', 'leaky': '^', 'vanilla': 'v'}
-PLANTED_STYLE = {'shared': '-', 'top': '--', 'separate': ':', 'mixed': '-.'}
+PLANTED_STYLE = {'shared': '-', 'top': '--', 'separate': ':', 'mixed': '-.', 'both': (0, (5, 1, 1, 1, 1, 1)),
+                 'both_from_next+1': (0, (1, 3))}
 # (label, key, index) of the transfers that tell the planted modes apart; ratio_short is [ABC plane, AB goal],
 # ratio_long [AB plane, ABC goal]
 AB_IN_ABC = [('AB now\nin now', (0, 0)), ('AB now\nin next', (1, 0)), ('AB next\nin next', (1, 1)),
@@ -1388,12 +1389,12 @@ def net_points(ax, results, values, entries, errors=None):
     ax.set_xticks(np.arange(len(entries)), [e[0] for e in entries], fontsize=6)
 
 
-def planted_ticks(ax, planted, values, entries):
+def planted_ticks(ax, planted, values, entries, styles=None):
     """The planted modes' values as short grey lines across each entry, one line style per mode"""
     for mode, res in (planted or {}).items():
         v = values(res)
         for j in range(len(entries)):
-            ax.hlines(v[j], j - 0.42, j + 0.42, color=NEUTRAL['reference'], ls=PLANTED_STYLE[mode], lw=0.8, zorder=0)
+            ax.hlines(v[j], j - 0.42, j + 0.42, color=NEUTRAL['reference'], ls=(styles or PLANTED_STYLE)[mode], lw=0.8, zorder=0)
 
 
 def plot_periods_summary(results, planted=None):
@@ -1412,9 +1413,18 @@ def plot_periods_summary(results, planted=None):
          offset, and with a change of goal tuning (p < 0.05 against shuffled loop labels; 0.05 expected)
       f. at a held-out reward, how big the map the place writes into each of ABC's planes is, on AB's
          and on ABC's reward steps, over the sum for ABC's steps; filled where p < 0.01
+    With v2 results, a third row of readouts that need no separate planes (so the RL nets can be
+    read too):
+      g. the goal maps' similarity as patterns over units (Frobenius cosine)
+      h. ABC's rank decoders (trained on ABC's training loops) on AB's held-out steps: how often each
+         reads out each of AB's goals (chance 1/8)
+      i. AB's rank decoders on ABC's held-out steps
     """
     setup_style()
-    fig, axes = plt.subplots(2, 3, figsize=(10.5, 6.4))
+    # both_from_next+1 differs from both only in its dynamics, which no panel here reads
+    planted = {m: r for m, r in (planted or {}).items() if m != 'both_from_next+1'}
+    third = all('map_similarity_test' in r for r in results.values())
+    fig, axes = plt.subplots(3 if third else 2, 3, figsize=(10.5, 9.4 if third else 6.4))
     ratio = lambda key, entries: (lambda r: np.array([r[key][idx] for _, idx in entries]))
     ci = lambda key, entries: (lambda run: np.array([[results[run][f'{key}_ci'][b][idx] for _, idx in entries] for b in (0, 1)]))
     for ax, key, entries, title in ((axes[0, 0], 'transfer_ratio_short', AB_IN_ABC, "a. AB's goals in ABC's planes"),
@@ -1437,21 +1447,25 @@ def plot_periods_summary(results, planted=None):
     ax.set_ylabel('(across - chance) / (within - chance)')
     ax.set_title('c. decoders across periods', fontsize=7, loc='left')
 
-    models = [('top, AB', 1, 1), ('top, ABC', 1, 2), ('split, AB', 2, 1), ('split, ABC', 2, 2)]
-    delta = lambda r: np.array([r['model_r2'][m, c] - r['model_r2'][0, c] for _, m, c in models])
+    models = [(f'{m}, {p}', m, c) for m in ('top', 'both', 'split') for p, c in (('AB', 1), ('ABC', 2))]
+
+    def delta(r):
+        names = list(r['model_names'])
+        row = lambda m: r['model_r2'][names.index(m)] if m in names else np.full(3, np.nan)
+        return np.array([row(m)[c] - row('shared')[c] for _, m, c in models])
     ax = axes[1, 0]
     floor = -0.1
     net_points(ax, results, lambda run: np.maximum(delta(results[run]), floor), models)
     below = np.array([delta(results[run]) for run in results])             # off the axis: drawn at its edge, listed
     for j in range(len(models)):
         if (below[:, j] < floor).any():
-            ax.text(j, floor + 0.006, 'below: ' + ', '.join(f'{v:.2f}' for v in np.sort(below[below[:, j] < floor, j])),
-                    fontsize=5, ha='center', va='bottom')
+            off = below[below[:, j] < floor, j]
+            ax.text(j, floor + 0.006, f'{len(off)} below,\nto {off.min():.2f}', fontsize=5, ha='center', va='bottom')
     planted_ticks(ax, planted, delta, models)
     ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
     ax.set_ylim(floor - 0.005, 0.06)
     ax.set_ylabel('held-out R2 minus shared')
-    ax.set_title("d. goals ahead aligned at the top, or split, against shared", fontsize=7, loc='left')
+    ax.set_title("d. goals ahead aligned at the top, both, or split, against shared", fontsize=7, loc='left')
 
     period = [('period\ndecoded', None), ('units with\nan offset', 0), ('units changing\ngoal tuning', 1)]
     code = lambda r: np.array([float(r['period_accuracy']), r['units_fraction'][0], r['units_fraction'][1]])
@@ -1480,6 +1494,25 @@ def plot_periods_summary(results, planted=None):
     ax.set_ylabel("write's map size / ABC's total")
     ax.set_title("f. where a reward writes the place, in ABC's planes", fontsize=7, loc='left')
 
+    if third:
+        rows = [(axes[2, 0], lambda r: r['map_similarity_test'], [('AB now\nABC now', (0, 2)), ('AB now\nABC next', (0, 3)),
+                                                                ('AB next\nABC next', (1, 3)), ('AB next\nABC next+1', (1, 4))],
+                 "g. goal maps' similarity across periods", 'Frobenius cosine'),
+                (axes[2, 1], lambda r: r['rank_decoding_3_on_2'], [('ABC now\non AB now', (0, 0)), ('ABC next\non AB now', (1, 0)),
+                                                                 ('ABC next\non AB next', (1, 1)), ('ABC next+1\non AB next', (2, 1))],
+                 "h. ABC's decoders read out AB's goals", 'P(decoded = that goal)'),
+                (axes[2, 2], lambda r: r['rank_decoding_2_on_3'], [('AB now\non ABC now', (0, 0)), ('AB now\non ABC next', (0, 1)),
+                                                                 ('AB next\non ABC next', (1, 1)), ('AB next\non ABC next+1', (1, 2))],
+                 "i. AB's decoders read out ABC's goals", 'P(decoded = that goal)')]
+        for ax, matrix, entries, title, ylabel in rows:
+            values = lambda r, matrix=matrix, entries=entries: np.array([matrix(r)[idx] for _, idx in entries])
+            net_points(ax, results, lambda run, values=values: values(results[run]), entries)
+            planted_ticks(ax, {m: r for m, r in (planted or {}).items() if 'map_similarity_test' in r}, values, entries)
+            ax.axhline(1 / 8 if 'decoding' in title or 'decoders' in title else 0, color=NEUTRAL['ceiling'], lw=0.5)
+            ax.set_ylim(-0.05, 1.05)
+            ax.set_ylabel(ylabel)
+            ax.set_title(title, fontsize=7, loc='left')
+
     handles = [plt.Line2D([], [], color=ARM_COLORS[a], marker='o', lw=0, ms=4, label=ARM_NAMES[a])
                for a in ARM_COLORS if any(r.startswith(a + '_') for r in results)]
     handles += [plt.Line2D([], [], color=NEUTRAL['agent'], marker=CELL_MARKERS[c], lw=0, ms=4,
@@ -1490,7 +1523,8 @@ def plot_periods_summary(results, planted=None):
     fig.legend(handles=handles, loc='lower center', ncol=len(handles), frameon=False, fontsize=6.5)
     fig.suptitle(f'ABC/AB: one conveyor or two? {len(results)} nets; planes fitted on training loops, everything '
                  'else measured on held-out loops', fontsize=8)
-    fig.subplots_adjust(left=0.06, right=0.99, top=0.91, bottom=0.17, wspace=0.28, hspace=0.62)
+    fig.subplots_adjust(left=0.06, right=0.99, top=0.93 if third else 0.91, bottom=0.12 if third else 0.17,
+                        wspace=0.28, hspace=0.62)
     return fig
 
 
@@ -1530,6 +1564,777 @@ def plot_periods_transfer(results, planted=None):
                               textcoords='offset points', fontsize=6.5, ha='left')
     fig.suptitle("Each period's goals in each period's planes, over the period's own map there", fontsize=7.5)
     fig.subplots_adjust(left=0.06, right=0.995, top=0.88, bottom=0.08, wspace=0.15, hspace=1.05)
+    return fig
+
+
+def signed_blocks(ax, G, title, labels, vmax=1.5):
+    """A (K, K) matrix of block gains (rows: plane at t; columns: plane at t-1) with values written in"""
+    ax.imshow(G, cmap='RdBu_r', vmin=-vmax, vmax=vmax)
+    for (j, k), v in np.ndenumerate(G):
+        ax.text(k, j, f'{v:.2f}', ha='center', va='center', fontsize=4.5, color='white' if abs(v) > 0.8 * vmax else 'black')
+    ax.set_xticks(range(G.shape[1]), labels[:G.shape[1]], fontsize=4.5, rotation=90)
+    ax.set_yticks(range(G.shape[0]), labels[:G.shape[0]], fontsize=4.5)
+    ax.set_title(title, fontsize=5)
+
+
+def plot_period_blocks(results, planted=None):
+    """
+    Where each period's content goes at a step (run_periods.py --mechanism, v2): the mean Jacobian,
+    read in ABC's training-loop planes in maze coordinates (periods.in_maze_frame), as each block's
+    gain (trace / 2; 1 = a map carried over unchanged, -1 = carried with its sign flipped), rows the
+    plane at t and columns at t-1. One row per net (planted
+    modes first): AB's reward steps, ABC's reward steps, AB's hold steps, ABC's hold steps. A conveyor
+    moves 'next' into 'now' at a reward (the block below the diagonal's mirror: row now, column next).
+    """
+    from taskspace_rnns.analysis.periods import gain
+    setup_style()
+    nets = {**{f'planted {m}': r for m, r in (planted or {}).items()}, **{k: v for k, v in results.items() if 'mazeblocks_reward_2_3' in v}}
+    cols = [('mazeblocks_reward_2_3', "AB's reward steps"), ('mazeblocks_reward_3_3', "ABC's reward steps"),
+            ('mazeblocks_hold_2_3', "AB's hold steps"), ('mazeblocks_hold_3_3', "ABC's hold steps")]
+    height = 1.05 * len(nets) + 0.9
+    fig, axes = plt.subplots(len(nets), len(cols), figsize=(4.6, height), squeeze=False)
+    for i, (name, res) in enumerate(nets.items()):
+        label = name if name.startswith('planted') else net_style(name)[2]
+        for j, (key, title) in enumerate(cols):
+            signed_blocks(axes[i, j], gain(res[key]), title if i == 0 else '', RANK_NAMES)
+        axes[i, 0].set_ylabel(label.replace('_', '\n', 1), fontsize=5, rotation=0, ha='right', va='center')
+    fig.suptitle("The step's Jacobian in ABC's planes, maze coordinates:\ngain of each block (rows: plane at t; columns: at t-1)",
+                 fontsize=6.5, y=1 - 0.12 / height)
+    fig.subplots_adjust(left=0.2, right=0.99, top=1 - 0.75 / height, bottom=0.03, wspace=0.35, hspace=0.45)
+    return fig
+
+
+def plot_period_lesions(results, offsets=4):
+    """
+    Each of ABC's planes lesioned at the end of the first lap (run_periods.py --mechanism), AB's and
+    ABC's episodes rerun apart: the change in the shortest-path rate of the legs that follow
+    (columns: 0 = the leg starting at that reward), against the mean of the random planes; and which
+    plane the output reads (KL of the output with each plane set to its mean), on AB's and ABC's steps.
+    """
+    setup_style()
+    nets = {k: v for k, v in results.items() if 'lesion_2_now_2' in v}
+    fig, axes = plt.subplots(len(nets), 3, figsize=(5.2, 1.0 * len(nets) + 0.6), squeeze=False)
+    rows = RANK_NAMES[:3] + ['random']
+    for i, (name, res) in enumerate(nets.items()):
+        for j, P in enumerate((2, 3)):
+            M = [res[f'lesion_{P}_{r}_{P}'][:offsets, 0] for r in RANK_NAMES[:3]]
+            M.append(np.mean([res[k][:offsets, 0] for k in res if k.startswith(f'lesion_{P}_random_') and k.endswith(f'_{P}')], axis=0))
+            ax = axes[i, j]
+            ax.imshow(np.array(M), cmap='RdBu_r', vmin=-0.5, vmax=0.5, aspect='auto')
+            for (r, o), v in np.ndenumerate(np.array(M)):
+                ax.text(o, r, f'{v:+.2f}', ha='center', va='center', fontsize=4.5)
+            ax.set_yticks(range(len(rows)), rows, fontsize=5)
+            ax.set_xticks(range(offsets), [f'leg +{o}' for o in range(offsets)], fontsize=4.5)
+            if i == 0:
+                ax.set_title(f"{'AB' if P == 2 else 'ABC'}: lesioned at reward {P}", fontsize=5.5)
+        ax = axes[i, 2]
+        for j, (P, color) in enumerate(((2, PERIOD_COLORS[2]), (3, PERIOD_COLORS[3]))):
+            kl = res[f'readout_{P}_in_3'][:, 0]
+            ax.bar(np.arange(3) + 0.38 * (j - 0.5), kl, 0.36, color=color, label='AB' if P == 2 else 'ABC')
+        ax.set_xticks(range(3), RANK_NAMES[:3], fontsize=5)
+        ax.set_yscale('log')
+        if i == 0:
+            ax.set_title("output's KL, one plane ablated", fontsize=5.5)
+            ax.legend(frameon=False, fontsize=5)
+        axes[i, 0].set_ylabel(net_style(name)[2].replace('_', '\n', 1), fontsize=5, rotation=0, ha='right', va='center')
+    fig.suptitle('Lesions of each ABC plane at the end of the first lap (change in shortest-path legs), and readout', fontsize=6.5)
+    fig.subplots_adjust(left=0.2, right=0.99, top=1 - 0.5 / (1.0 * len(nets) + 0.6), bottom=0.04, wspace=0.45, hspace=0.6)
+    return fig
+
+
+# planted references of stage C (synthetic.PlantedEventCell) and of the gating analysis
+EVENT_STYLE = {'upshift': ':', 'both': '-.', 'recency': '--', 'gate_unit': '--', 'gate_input': ':'}
+EVENT_FLOWS = [('now\n<- now', (0, 0)), ('next\n<- now', (1, 0)), ('next\n<- next', (1, 1)),
+               ('next+1\n<- next', (2, 1)), ('next+1\n<- next+1', (2, 2))]
+
+
+def net_legend(fig, results, planted, styles, lines=False):
+    """Arms by colour, cells by marker (or line style), planted modes in grey"""
+    arms = [a for a in ARM_COLORS if any(r.startswith(a + '_') for r in results)]
+    cells = [c for c in ('gru', 'lstm') if any(f'_{c}_' in r for r in results)]
+    handles = [plt.Line2D([], [], color=ARM_COLORS[a], marker=None if lines else 'o', lw=1 if lines else 0, ms=4,
+                          label=ARM_NAMES[a]) for a in arms]
+    handles += [plt.Line2D([], [], color=NEUTRAL['agent'], marker=None if lines else CELL_MARKERS[c], ms=4,
+                           ls=('-' if c == 'gru' else '--') if lines else 'none', lw=0.8,
+                           mfc=NEUTRAL['agent'] if c == 'gru' else 'white', label=c.upper()) for c in cells]
+    handles += [plt.Line2D([], [], color=NEUTRAL['ceiling'] if lines else NEUTRAL['reference'], ls=styles[m], lw=0.9,
+                           label=f'planted {m}') for m in (planted or {})]
+    fig.legend(handles=handles, loc='lower center', ncol=len(handles), frameon=False, fontsize=6.5)
+
+
+def event_lines(ax, results, planted, values, offsets):
+    """One line per net against the steps from t* (colour: arm; GRU solid, LSTM dashed; 57-loop nets
+    paler), the planted modes in black"""
+    for run, res in results.items():
+        color, _, _ = net_style(run)
+        ax.plot(offsets, values(res), color=color, lw=0.7, ls='-' if '_gru_' in run else '--',
+                alpha=0.45 if '_L35_' in run else 0.9)
+    for mode, res in (planted or {}).items():
+        ax.plot(offsets, values(res), color=NEUTRAL['ceiling'], lw=1.0, ls=EVENT_STYLE[mode], zorder=0)
+    ax.axvline(0, color=NEUTRAL['maze'], lw=0.5, zorder=0)
+    ax.set_xlabel('steps from t*')
+
+
+def plot_event_summary(results, planted=None):
+    """
+    The step that tells AB from ABC (run_periods.py --event): t* is the first arrival at A after the
+    second reward, rewarded in AB (reward 3), unrewarded in ABC, where the net searches for C. Held-out
+    episodes with the event; nets as lines (colour: arm; GRU solid, LSTM dashed; 57-loop nets paler),
+    the planted event cells in black (synthetic.PlantedEventCell, told the period at t*: 'upshift' runs
+    AB's conveyor until t* and then moves A up into 'next' and B into 'next+1'; 'recency' has them
+    there already, holding the goal just reached a rank up; 'both' half and half).
+      a-d. ABC's episodes: rank decoders trained on ABC's training loops, P(decoded = A or B)
+      e-f. the state on the event-locked period axis (0: AB's mean after t*, 1: ABC's), by period
+      g-h. the period decoded (trained on the training loops after t*), by period
+      i.   ABC's Jacobian at t* in ABC's planes, maze coordinates (gain = trace / 2), GRUs
+      j.   the same minus at control arrivals (unrewarded arrivals at other nodes)
+      k-l. agents: the period axis projected out or flipped from t* on, against random axes in the
+           activity's top 20 principal axes with the period axis's variance (mean of 5; periods.
+           matched_axes): in ABC, P(the next goal reached after A is B, AB's reading); the steps
+           from t* to the next reward (B in AB, C in ABC)
+    """
+    setup_style()
+    offsets = next(iter(results.values()))['offsets']
+    fig, axes = plt.subplots(3, 4, figsize=(10.5, 7.6))
+    index = lambda r, P, j: [tuple(d) for d in r['decoders']].index((P, j))
+    for ax, (j, goal, title) in zip(axes[0], ((0, 0, "a. ABC's 'now' reads A"), (1, 0, "b. ABC's 'next' reads A"),
+                                              (1, 1, "c. ABC's 'next' reads B"), (2, 1, "d. ABC's 'next+1' reads B"))):
+        event_lines(ax, results, planted, lambda r: r['reads_3'][index(r, 3, j), :, goal], offsets)
+        ax.axhline(1 / 8, color=NEUTRAL['reference'], lw=0.5, ls=':')
+        ax.set_ylim(-0.03, 1.03)
+        ax.set_ylabel('P(decoded)')
+        ax.set_title(title, fontsize=7, loc='left')
+    for ax, (key, P, title) in zip(axes[1], (('mixture', 2, 'e. AB episodes: on the period axis'),
+                                             ('mixture', 3, 'f. ABC episodes: on the period axis'),
+                                             ('period', 2, 'g. AB episodes: P(ABC) decoded'),
+                                             ('period', 3, 'h. ABC episodes: P(ABC) decoded'))):
+        event_lines(ax, results, planted, lambda r: r[f'{key}_{P}'], offsets)
+        ax.axhline(0, color=NEUTRAL['reference'], lw=0.5), ax.axhline(1, color=NEUTRAL['reference'], lw=0.5)
+        ax.set_ylim(-0.25, 1.25)
+        ax.set_ylabel('0 AB, 1 ABC' if key == 'mixture' else 'P(ABC)')
+        ax.set_title(title, fontsize=7, loc='left')
+
+    from taskspace_rnns.analysis.periods import gain
+    nets = {k: v for k, v in results.items() if 'eventblocks_3_0' in v}
+    flows = lambda key: (lambda r: np.array([gain(r[key])[idx] for _, idx in EVENT_FLOWS]))
+    change = lambda r: flows('eventblocks_3_0')(r) - flows('controlblocks_3_0')(r)
+    for ax, values, title in ((axes[2, 0], flows('eventblocks_3_0'), "i. ABC's Jacobian at t*"),
+                              (axes[2, 1], change, 'j. at t* minus at control arrivals')):
+        net_points(ax, nets, lambda run: values(nets[run]), EVENT_FLOWS)
+        planted_ticks(ax, planted, values, EVENT_FLOWS, EVENT_STYLE)
+        ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
+        ax.set_ylim(-0.6, 1.4)
+        ax.set_ylabel('gain (maze frame)')
+        ax.set_title(title, fontsize=7, loc='left')
+
+    agents = {k: v for k, v in results.items() if 'causal_intact__3' in v}
+    mean_random = lambda r, kind, mode, P: np.mean([r[k] for k in r if k.startswith(f'causal_{kind}_') and k.endswith(f'_{mode}_{P}')]
+                                                   or [np.full(4, np.nan)], axis=0)
+    conditions = [('intact', lambda r, P: r[f'causal_intact__{P}']),
+                  ('axis\nprojected', lambda r, P: r[f'causal_period_project_{P}']),
+                  ('matched\nprojected', lambda r, P: mean_random(r, 'matched', 'project', P)),
+                  ('axis\nflipped', lambda r, P: r[f'causal_period_flip_{P}']),
+                  ('matched\nflipped', lambda r, P: mean_random(r, 'matched', 'flip', P))]
+    ax = axes[2, 2]
+    net_points(ax, agents, lambda run: np.array([f(agents[run], 3)[0] for _, f in conditions]), conditions)
+    ax.set_ylim(0, 0.8)
+    ax.set_ylabel('P(next goal reached is B)')
+    ax.set_title('k. ABC: the period axis removed from t*', fontsize=7, loc='left')
+    ax = axes[2, 3]
+    both = [(name.replace('\n', ' '), P) for P in (2, 3) for name, _ in conditions]
+    net_points(ax, agents, lambda run: np.array([conditions[i % 5][1](agents[run], P)[2] for i, (_, P) in enumerate(both)]),
+               [(name, None) for name, _ in both])
+    ax.axvline(4.5, color=NEUTRAL['maze'], lw=0.5)
+    top = 1.15 * max(conditions[i % 5][1](r, P)[2] for r in agents.values() for i, (_, P) in enumerate(both))
+    ax.set_ylim(0, top)
+    for x, text in ((2, 'AB: to B'), (7, 'ABC: to C')):
+        ax.text(x, 0.99 * top, text, ha='center', va='top', fontsize=6)
+    ax.tick_params(axis='x', labelsize=5, labelrotation=90)
+    ax.set_ylabel('steps from t* to the next reward')
+    ax.set_title('l. steps to the next reward', fontsize=7, loc='left')
+
+    net_legend(fig, results, planted, EVENT_STYLE, lines=True)
+    fig.suptitle(f'The step that tells AB from ABC (t*: the first arrival at A after reward 2); {len(results)} nets, '
+                 'held-out episodes', fontsize=8)
+    fig.subplots_adjust(left=0.06, right=0.99, top=0.93, bottom=0.12, wspace=0.32, hspace=0.62)
+    return fig
+
+
+GATING_FLOWS = [('F1 period\nnow<-next', 'F1_period_now<-next'), ('F1 trigger\nABC now<-next', 'F1_trigger_3_now<-next'),
+                ('F2 event\nnow<-now', 'F2_event_now<-now'), ('F2 event\nnext<-now', 'F2_event_next<-now'),
+                ('F2 outcome\nnow<-now', 'F2_outcome_now<-now'), ('F3 hold\nnow<-next', 'F3_hold_now<-next'),
+                ('F3 hold\nnext<-now', 'F3_hold_next<-now')]
+
+
+def plot_gating(results, planted=None, ks=(5, 10, 20)):
+    """
+    Units that gate the flows between the subspaces (run_periods.py --gating, v2), GRUs. Each flow is
+    a block gain in ABC's planes, maze coordinates, per sample; its change between two conditions
+    (F1 period: AB's reward steps -> ABC's; F1 trigger: ABC's hold steps -> reward steps; F2 event:
+    after a control arrival -> after t*, ABC; F2 outcome: t*, AB (rewarded) -> ABC; F3: hold steps,
+    AB -> ABC) is attributed to the units of the state and the inputs by integrated gradients. One
+    point per net (colour: arm), the planted gates in grey (dashed: a gate unit carries the period,
+    dotted: the period input does).
+      a. the change in the gain       b. the units' share of it (the rest is the inputs')
+      c. the top 5 units' share of the units' |attribution| (0.12 for Gaussian contributions)
+      d. the top 10 F1-period units shared with the other flows' top 10 (0.08 by chance)
+      e. rank correlations across units of F1-period |attribution| with the other routes: |response|
+         (bootstrap z of the change in the state), |drive| onto 'now''s update gate and candidate
+      f. where the top 10 F1-period and F3 units sit: plane loading (percentile, 0.5 by chance), the
+         share with a period offset or tuning change in stage A (against all units: open)
+      g. their update and reset gates against all units', on AB's and ABC's reward steps
+      h. LSTMs (their memory is in c, which has no planes): the input and forget gates by plane
+         (squared-loading weights on ABC's planes of h), reward minus hold steps in ABC, and ABC's
+         reward steps minus AB's
+      i-l. agents: the top units clamped in paired reruns (F1: to the other period's mean, entering
+         reward steps; F3: on hold steps; F2: at t*, to the mean after control arrivals) against
+         another flow's top units, the units of largest plane loading, and units matched in variance
+         and loading (mean of 5, bars their range): the change from intact
+    """
+    from taskspace_rnns.analysis.periods import gating_synthesis
+    setup_style()
+    lstms = {k: v for k, v in results.items() if 'F1_trigger_3_lstm_forget_by_plane' in v}
+    results = {k: v for k, v in results.items() if 'F1_period_now<-next_units' in v}
+    fig, axes = plt.subplots(3, 4, figsize=(10.5, 9.0))
+    get = lambda r, key: r[key] if key in r else None
+    nan = np.full(2, np.nan)
+    change = lambda r: np.array([np.diff(get(r, f'{f}_gains') if get(r, f'{f}_gains') is not None else nan)[0]
+                                 for _, f in GATING_FLOWS])
+    units = lambda r: np.array([r[f'{f}_units'].sum() / (r[f'{f}_units'].sum() + r[f'{f}_inputs'].sum())
+                                if f'{f}_units' in r else np.nan for _, f in GATING_FLOWS])
+
+    def top_share(r, k=5):
+        out = []
+        for _, f in GATING_FLOWS:
+            v = np.abs(r[f'{f}_units']) if f'{f}_units' in r else None
+            out.append(np.sort(v)[::-1][:k].sum() / v.sum() if v is not None else np.nan)
+        return np.array(out)
+    for ax, values, title, ylabel, ref in ((axes[0, 0], change, 'a. change in the flow', 'gain b - a', 0),
+                                           (axes[0, 1], units, "b. the units' share", 'units / (units + inputs)', 0),
+                                           (axes[0, 2], top_share, "c. concentration: top 5 units", "share of the units' |attr.|", 0.117)):
+        net_points(ax, results, lambda run: values(results[run]), GATING_FLOWS)
+        planted_ticks(ax, planted, values, GATING_FLOWS, EVENT_STYLE)
+        ax.axhline(ref, color=NEUTRAL['ceiling'], lw=0.5)
+        ax.set_xticks(range(len(GATING_FLOWS)), [e[0].replace('\n', ' ') for e in GATING_FLOWS], fontsize=5, rotation=90)
+        ax.set_ylabel(ylabel)
+        ax.set_title(title, fontsize=7, loc='left')
+    axes[0, 1].set_ylim(-0.6, 1.6)
+
+    pairs = [('F3 hold\nnow<-next', 'F3_hold_now<-next'), ('F1 trigger\nABC', 'F1_trigger_3_now<-next'),
+             ('F2 event\nnow<-now', 'F2_event_now<-now'), ('F2 event\nnext<-now', 'F2_event_next<-now')]
+    best = lambda v, k=10: set(np.argsort(-np.abs(v))[:k])
+    overlap = lambda r: np.array([len(best(r['F1_period_now<-next_units']) & best(r[f'{f}_units'])) / 10
+                                  if f'{f}_units' in r else np.nan for _, f in pairs])
+    ax = axes[0, 3]
+    net_points(ax, results, lambda run: overlap(results[run]), pairs)
+    ax.axhline(10 / 128, color=NEUTRAL['ceiling'], lw=0.5)
+    ax.set_ylim(-0.03, 1.03)
+    ax.set_ylabel('shared top-10 units')
+    ax.set_title('d. F1-period units in other flows', fontsize=7, loc='left')
+
+    synthesis = {run: gating_synthesis(r, r.get('units_p')) for run, r in results.items()}
+    routes = [('F1\n|response|', 'F1_period_now<-next', 'rho with response'), ('F1\nupdate', 'F1_period_now<-next', 'rho with update'),
+              ('F1\ncandidate', 'F1_period_now<-next', 'rho with candidate'), ('F3\n|response|', 'F3_hold_now<-next', 'rho with response'),
+              ('F3\nupdate', 'F3_hold_now<-next', 'rho with update'), ('F3\ncandidate', 'F3_hold_now<-next', 'rho with candidate')]
+    ax = axes[1, 0]
+    net_points(ax, results, lambda run: np.array([synthesis[run][f].get(k, np.nan) for _, f, k in routes]), routes)
+    ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
+    ax.set_ylim(-0.5, 1.0)
+    ax.tick_params(axis='x', labelsize=5.5)
+    ax.set_ylabel('rank correlation across units')
+    ax.set_title('e. do the routes agree?', fontsize=7, loc='left')
+
+    where = [('F1\nloading', 'F1_period_now<-next', 'loading percentile', None),
+             ('F1\noffset', 'F1_period_now<-next', 'period-tuned (offset, tuning): top', 0),
+             ('F1\ntuning', 'F1_period_now<-next', 'period-tuned (offset, tuning): top', 1),
+             ('F3\nloading', 'F3_hold_now<-next', 'loading percentile', None),
+             ('F3\noffset', 'F3_hold_now<-next', 'period-tuned (offset, tuning): top', 0),
+             ('F3\ntuning', 'F3_hold_now<-next', 'period-tuned (offset, tuning): top', 1)]
+
+    def located(run, everyone=False):
+        out = []
+        for _, f, key, i in where:
+            entry = synthesis[run][f]
+            if i is None:
+                out.append(0.5 if everyone else entry[key][1])
+            elif key in entry:
+                out.append(entry['period-tuned (offset, tuning): all'][i] if everyone else entry[key][1][i])
+            else:
+                out.append(np.nan)
+        return np.array(out)
+    ax = axes[1, 1]
+    net_points(ax, results, lambda run: located(run), where)
+    for i, run in enumerate(results):
+        color, _, _ = net_style(run)
+        x = np.arange(len(where)) + 0.6 * (i / max(len(results) - 1, 1) - 0.5)
+        ax.plot(x, located(run, True), '_', color=color, ms=4, mew=0.8)
+    ax.set_ylim(-0.03, 1.03)
+    ax.set_ylabel('top 10 (dash: all units)')
+    ax.set_title('f. where the top units sit', fontsize=7, loc='left')
+
+    gates = [('z, AB', 0), ('r, AB', 1), ('z, ABC', 2), ('r, ABC', 3)]
+    ax = axes[1, 2]
+    gate_top = lambda run: np.array(synthesis[run]['F1_period_now<-next'].get('gates (a z, a r, b z, b r): top 10', [np.nan] * 4))
+    gate_all = lambda run: np.array(synthesis[run]['F1_period_now<-next'].get('gates (a z, a r, b z, b r): all', [np.nan] * 4))
+    net_points(ax, results, gate_top, gates)
+    for i, run in enumerate(results):
+        color, _, _ = net_style(run)
+        x = np.arange(len(gates)) + 0.6 * (i / max(len(results) - 1, 1) - 0.5)
+        ax.plot(x, gate_all(run), '_', color=color, ms=4, mew=0.8)
+    ax.set_ylim(0, 1)
+    ax.set_ylabel('mean gate (dash: all units)')
+    ax.set_title("g. F1 units' gates at reward steps", fontsize=7, loc='left')
+
+    by_plane = [(f'{gate}\n{plane}', gate, j) for gate in ('forget', 'input') for j, plane in enumerate(('now', 'next', 'next+1'))]
+    ax = axes[1, 3]
+    for key, filled in (('F1_trigger_3', True), ('F1_period', False)):        # reward - hold (ABC); ABC - AB (rewards)
+        values = lambda run: np.array([np.diff(lstms[run][f'{key}_lstm_{gate}_by_plane'][:, j])[0] for _, gate, j in by_plane])
+        for i, run in enumerate(lstms):
+            color, marker, _ = net_style(run)
+            x = np.arange(len(by_plane)) + 0.6 * (i / max(len(lstms) - 1, 1) - 0.5)
+            ax.plot(x, values(run), marker, color=color, ms=3.2, mfc=color if filled else 'white', mew=0.8, lw=0)
+    ax.set_xticks(range(len(by_plane)), [e[0] for e in by_plane], fontsize=5.5)
+    ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
+    ax.set_ylabel('change in the mean gate')
+    ax.set_title(f'h. {len(lstms)} LSTMs: gates by plane (filled: ABC\nreward - hold steps; open: rewards, ABC - AB)',
+                 fontsize=6, loc='left')
+
+    agents = {k: v for k, v in results.items() if 'clamp_intact_known' in v and 'clamp_F1_loading_5_known' in v}
+    entries = [(f'{label} {k}', label, k) for k in ks for label in ('top', 'other', 'loading', 'random')]
+
+    def clamped(r, flow, kind, i):
+        rows = []
+        for _, label, k in entries:
+            if label == 'random':
+                keys = [key for key in r if key.startswith(f'clamp_{flow}_random') and key.endswith(f'_{k}_{kind}')]
+                values = np.array([r[key] for key in keys])
+            else:
+                values = np.array([r[f'clamp_{flow}_{label}_{k}_{kind}']]) if f'clamp_{flow}_{label}_{k}_{kind}' in r else np.full((1, 2), np.nan)
+            base = r[f'clamp_intact_{kind}']
+            if kind == 'event':
+                values, base = values[..., 1, 0], base[1, 0]                     # ABC: P(next goal is B)
+            else:
+                values, base = values[..., i], base[i]
+            rows.append((values.mean() - base, values.min() - base, values.max() - base))
+        return np.array(rows).T
+    panels = [(axes[2, 0], 'F1', 'known', 0, 'i. F1 clamp: AB known legs'), (axes[2, 1], 'F1', 'known', 1, 'j. F1 clamp: ABC known legs'),
+              (axes[2, 2], 'F3', 'known', 1, 'k. F3 clamp: ABC known legs'), (axes[2, 3], 'F2', 'event', None, 'l. F2 clamp: ABC P(next is B)')]
+    for ax, flow, kind, i, title in panels:
+        net_points(ax, agents, lambda run: clamped(agents[run], flow, kind, i)[0], entries,
+                   errors=lambda run: clamped(agents[run], flow, kind, i)[1:])
+        ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
+        for j in (3.5, 7.5):
+            ax.axvline(j, color=NEUTRAL['maze'], lw=0.5)
+        ax.tick_params(axis='x', labelsize=5, labelrotation=90)
+        ax.set_ylabel('change from intact')
+        ax.set_title(title, fontsize=7, loc='left')
+    net_legend(fig, results, planted, EVENT_STYLE)
+    fig.suptitle(f'Units that gate the flows between the subspaces: {len(results)} GRUs ({len(agents)} agents) and '
+                 f'{len(lstms)} LSTMs (gates only), held-out episodes', fontsize=8)
+    fig.subplots_adjust(left=0.06, right=0.99, top=0.94, bottom=0.11, wspace=0.32, hspace=0.95)
+    return fig
+
+
+# ── task structure: units more or less active in one period (run_periods.py --structure) ──
+# the poster's blue and orange (AB, ABC), through GridMaze's Very Peri / Saffron pair
+STRUCTURE_COLORS = {2: '#6667AB', 3: '#FFA500'}
+UNTUNED = '#E8E6E1'
+# node identity in the GLM's schematic; GridMaze hexes
+NODE_COLORS = ['#BE3455', '#0F4C81', '#88B04B', '#FFA500', '#6667AB', '#00A6A6', '#9B1B30', '#B4B2A9']
+MOVE_COLORS = ['#E8E6E1', '#305080', '#209080', '#60B060', '#C04070']       # none, up, down, right, left
+POSTER_TUNED = (0.34, 0.37)            # the poster's PFC and vHPC cells tuned to task structure, as read
+
+
+def structure_order(res, key, P, a):
+    """Units by preference for period P: the tuned ones first, then by separation across loops"""
+    t, tuned, sep = res[f'{key}_t'], res[f'{key}_p'] < 0.05, res[f'{key}_separation']
+    return np.lexsort((sep, ~(tuned & (t < 0)))) if P == a else np.lexsort((-sep, ~(tuned & (t > 0))))
+
+
+def plot_structure_examples(res, title, design='goals', n=5):
+    """
+    The units that fire more in one task structure, drawn as the poster draws its cells (Albarazi et
+    al., FENS), for one net (run_periods.py --structure): the top n AB-preferring and ABC-preferring
+    units by separation (tuned ones first), each a bar per held-out loop, that loop's mean residual
+    activity from the third reward on (the GLM without the period, fitted on the training loops), AB's
+    loops then ABC's, with each period's mean ± s.e.m. across its loops; and a donut of the net's units
+    AB-preferring, ABC-preferring and untuned (p < 0.05 against loop-label shuffles).
+    """
+    setup_style()
+    key = f'{design}_trained'
+    beta, t, p = res[f'{key}_beta'], res[f'{key}_t'], res[f'{key}_p']
+    means, periods = res[f'{key}_loop_means'], res[f'{key}_loop_periods']
+    a, b = sorted(set(periods.tolist()))
+    tuned = p < 0.05
+    fig = plt.figure(figsize=(10.5, 4.4))
+    grid = fig.add_gridspec(2, n + 1, width_ratios=[1] * n + [1.3], left=0.06, right=0.98, top=0.85, bottom=0.08,
+                            wspace=0.38, hspace=0.6)
+    x = np.zeros(len(periods))
+    x[periods == a] = np.arange((periods == a).sum())
+    x[periods == b] = (periods == a).sum() + 1 + np.arange((periods == b).sum())
+    for row, P in enumerate((a, b)):
+        for col, u in enumerate(structure_order(res, key, P, a)[:n]):
+            ax = fig.add_subplot(grid[row, col])
+            for Q in (a, b):
+                sel = periods == Q
+                v = means[sel, u]
+                ax.bar(x[sel], v, width=0.8, color=STRUCTURE_COLORS[Q], lw=0)
+                m, se, span = v.mean(), v.std(ddof=1) / np.sqrt(len(v)), [x[sel].min() - 0.5, x[sel].max() + 0.5]
+                ax.fill_between(span, m - se, m + se, color=NEUTRAL['ceiling'], alpha=0.18, lw=0)
+                ax.plot(span, [m, m], color=NEUTRAL['ceiling'], lw=0.8)
+            ax.axhline(0, color=NEUTRAL['reference'], lw=0.5)
+            ax.set_xticks([x[periods == a].mean(), x[periods == b].mean()], ['AB loops', 'ABC loops'], fontsize=6)
+            ax.tick_params(axis='y', labelsize=6)
+            ax.set_title(f'unit {u}: t {t[u]:+.1f}, ' + (f'p {p[u]:.4f}' if tuned[u] else f'n.s. (p {p[u]:.2f})'),
+                         fontsize=6)
+            if col == 0:
+                ax.set_ylabel(f"{'AB' if P == a else 'ABC'}-preferring\nresidual activity", fontsize=7)
+    ax = fig.add_subplot(grid[:, n])
+    shares = [np.mean(tuned & (t < 0)), np.mean(tuned & (t > 0)), np.mean(~tuned)]
+    ax.pie(shares, colors=[STRUCTURE_COLORS[a], STRUCTURE_COLORS[b], UNTUNED], startangle=90, counterclock=False,
+           wedgeprops=dict(width=0.38, edgecolor='white', lw=1))
+    ax.text(0, 0, f'{100 * tuned.mean():.0f}%', ha='center', va='center', fontsize=10)
+    ax.set_title(f'task structure:\n{tuned.sum()} of {len(tuned)} units tuned', fontsize=7)
+    ax.legend(labels=[f'AB-preferring {100 * shares[0]:.0f}%', f'ABC-preferring {100 * shares[1]:.0f}%',
+                      f'untuned {100 * shares[2]:.0f}%'], loc='upper center', bbox_to_anchor=(0.5, 0.02), frameon=False, fontsize=6)
+    fig.suptitle(f'{title}: AB- and ABC-preferring units ({design} GLM). Residual activity in each held-out loop from '
+                 f'the third reward on; top {n} by separation', fontsize=8)
+    return fig
+
+
+def plot_structure_glm(res, title):
+    """
+    The task-structure GLM as a schematic (run_periods.py --structure), for one net:
+      a. the model, drawn like the poster's: the terms fan into a unit's activity (the 'goals' design's
+         extra term dashed), with the equation
+      b. its terms on one held-out AB and one held-out ABC episode, 40 steps from the third reward
+         (place, previous move and reward, third of the leg, the goals ahead, the task structure),
+         and the example unit's activity against its input combination's mean plus the fit without the
+         period (training loops): the gap is what the task-structure term has to explain
+      c. how it is fitted and tested (v2: the loop test, as the poster's sessions)
+    """
+    setup_style()
+    fig = plt.figure(figsize=(10.5, 5.4))
+    outer = fig.add_gridspec(1, 3, width_ratios=[1.05, 1.9, 0.85], left=0.03, right=0.99, top=0.88, bottom=0.08, wspace=0.12)
+
+    ax = fig.add_subplot(outer[0])
+    ax.set_xlim(0, 1), ax.set_ylim(0, 1), ax.axis('off')
+    terms = [('place x previous move x previous reward\n(each combination\'s mean: the poster\'s\nlocation and speed)', '-', NEUTRAL['ceiling']),
+             ('goal progress: the third of the leg', '-', NEUTRAL['ceiling']),
+             ('the goals ahead, each period its own\n(\'goals\' design only)', '--', NEUTRAL['reference']),
+             ('task structure: AB or ABC', '-', STRUCTURE_COLORS[3])]
+    unit = (0.86, 0.6)
+    for i, (label, ls, color) in enumerate(terms):
+        y = 0.9 - 0.18 * i
+        ax.text(0.0, y, label, fontsize=6.5, va='center', color=color if i == 3 else NEUTRAL['ceiling'],
+                fontweight='bold' if i == 3 else 'normal')
+        ax.plot([0.6, unit[0] - 0.07], [y, unit[1]], ls=ls, color=color, lw=1.0)
+    ax.add_patch(mpl.patches.Circle(unit, 0.07, facecolor='white', edgecolor=NEUTRAL['ceiling'], lw=1.0))
+    ax.text(*unit, '$h_u$', ha='center', va='center', fontsize=9)
+    ax.text(0.0, 0.2, r'$h_u(t) = m_u[c(t)] + a_u[\mathrm{third}(t)]$' + '\n' +
+            r'$\quad + \sum_k b_{u,k,P}[g_k(t)] + \beta_u\,\mathbf{1}[\mathrm{ABC}] + \epsilon_u(t)$', fontsize=7, linespacing=1.8)
+    ax.text(0.0, 0.05, 'Not needed in the net: speed and acceleration (one place per step),\nsession index (frozen weights).',
+            fontsize=5.5, color=NEUTRAL['reference'])
+    ax.set_title('a. the GLM, per unit', fontsize=7, loc='left')
+
+    inner = outer[1].subgridspec(2, 2, height_ratios=[1.25, 1], hspace=0.12, wspace=0.08)
+    rows = ['place', 'previous move', 'previous reward', 'third of the leg', 'goal now', 'goal next', 'goal next+1', 'task structure']
+    places = max(res[f'trace_{n}_cells'].max() for n in ('AB', 'ABC')) // 10
+    for col, (name, P) in enumerate((('AB', 2), ('ABC', 3))):
+        cells = res[f'trace_{name}_cells']
+        steps = len(cells)
+        image = np.ones((len(rows), steps, 3))
+        image[0] = plt.cm.viridis((cells // 10) / max(places, 1))[:, :3]
+        image[1] = [mpl.colors.to_rgb(MOVE_COLORS[m]) for m in (cells % 10) // 2]
+        image[2] = [mpl.colors.to_rgb(NEUTRAL['ceiling'] if r else 'white') for r in cells % 2]
+        image[3] = [mpl.colors.to_rgb(['#E8E6E1', '#B4B2A9', '#555555'][t]) for t in res[f'trace_{name}_third']]
+        for k, g in enumerate(res[f'trace_{name}_goals']):
+            image[4 + k] = [mpl.colors.to_rgb(NODE_COLORS[i]) for i in g]
+        image[7] = mpl.colors.to_rgb(STRUCTURE_COLORS[P])
+        ax = fig.add_subplot(inner[0, col])
+        ax.imshow(image, aspect='auto', interpolation='nearest')
+        ax.set_yticks(range(len(rows)), rows if col == 0 else [], fontsize=6)
+        ax.set_xticks([])
+        ax.set_title(f'b. held-out {name} episode, {steps} steps from reward 3', fontsize=7, loc='left')
+        ax = fig.add_subplot(inner[1, col])
+        t = np.arange(steps)
+        model = res[f'trace_{name}_mean'] + res[f'trace_{name}_fit']
+        ax.plot(t, res[f'trace_{name}_h'], color=NEUTRAL['ceiling'], lw=0.9, label='activity')
+        ax.plot(t, model, color=NEUTRAL['reference'], lw=0.9, ls='--', label='inputs + progress + goals')
+        ax.fill_between(t, model, res[f'trace_{name}_h'], color=STRUCTURE_COLORS[P], alpha=0.35, lw=0,
+                        label='residual: what task structure has to explain')
+        ax.text(0.98, 0.04, f"mean residual {res[f'trace_{name}_resid'].mean():+.2f}", transform=ax.transAxes,
+                ha='right', fontsize=6, color=NEUTRAL['ceiling'])
+        ax.set_xlabel('step')
+        if col == 0:
+            u = int(res['trace_unit'])
+            ax.set_ylabel(f"unit {u} (across loops: t {res['goals_trained_t'][u]:+.1f})" if 'goals_trained_t' in res else f'unit {u}')
+            ax.legend(frameon=False, fontsize=5.5, loc='upper left')
+        else:
+            ax.text(0.02, 0.98, 'one episode each: a preference shows across loops\n(the bars of the example pages), not within one',
+                    transform=ax.transAxes, fontsize=5.5, va='top', color=NEUTRAL['reference'])
+    ax = fig.add_subplot(outer[2])
+    ax.set_xlim(0, 1), ax.set_ylim(0, 1), ax.axis('off')
+    n_train, n_test = res.get('train_loops', [22, 90]), res.get('test_loops', [6, 22])
+    boxes = [(0.88, f'fit on the run\'s training loops\n{n_train[0]} AB + {n_train[1]} ABC\n(and task structure\'s $\\beta$, s.d.)'),
+             (0.62, f'each held-out loop\'s mean residual\nafter the fit without task structure\n({n_test[0]} AB + {n_test[1]} ABC loops)'),
+             (0.36, 'Welch\'s t, ABC\'s loops against AB\'s;\n2,000 permutations of the\nloops\' labels: p'),
+             (0.12, 'tuned: p < 0.05\nAB-preferring t < 0, ABC-preferring t > 0')]
+    for i, (y, text) in enumerate(boxes):
+        ax.text(0.5, y, text, ha='center', va='center', fontsize=6.5,
+                bbox=dict(boxstyle='round,pad=0.5', facecolor='white', edgecolor=NEUTRAL['reference'], lw=0.8))
+        if i:
+            ax.annotate('', xy=(0.5, y + 0.08), xytext=(0.5, boxes[i - 1][0] - 0.08),
+                        arrowprops=dict(arrowstyle='->', color=NEUTRAL['reference'], lw=0.8))
+    ax.set_title('c. fitting and the null', fontsize=7, loc='left')
+    fig.suptitle(f'The task-structure GLM (after the poster), on the steps from the third reward on; {title}', fontsize=8)
+    return fig
+
+
+def plot_structure_units(results, planted=None):
+    """
+    Units more or less active in one task structure (run_periods.py --structure), one point or bar per
+    net (colour: arm), the planted references last:
+      a-b. the units AB-preferring (Very Peri) and ABC-preferring (Saffron), stacked, under the poster's
+           design and with the goals ahead: each held-out loop's mean residual compared between the
+           periods' loops (Welch's t, permutations of the loops' labels, p < 0.05); open circles, the
+           untrained net's total; dashed chance (0.05); the band, the poster's 34-37% of mouse PFC and
+           vHPC cells
+      c.   the tuned units' coefficient fitted on the training loops (ABC - AB, s.d.; goals design;
+           those whose sign agrees with the held-out loops'), grey the untrained net's
+      d.   their AUC across held-out loops (ABC's loops against AB's; 0.5 none)
+      e.   the tuned share by bin of legs after the third reward (3-5, 6-11, 12+)
+      f.   the coefficient's correlation across units between the bins, and where the units sit:
+           the tuned units' plane loading percentile; the correlation of the coefficient with stage
+           C's event axis; their share of gating's F1 top 10
+      g-h. GRU agents, the context swap from the third reward on (change from intact): ABC's P(A next
+           after B), and the steps from B to A (filled ABC, open AB): units clamped to the other
+           period's mean ('swap') or their own ('own'), the most loaded units and matched units
+           swapped; the period axis mirrored against matched axes
+    """
+    setup_style()
+    names = list(results) + [f'planted {m}' for m in (planted or {})]
+    allres = {**results, **{f'planted {m}': r for m, r in (planted or {}).items()}}
+    label = lambda n: n.replace('planted ', 'planted\n') if n.startswith('planted') else net_style(n)[2]
+    color = lambda n: NEUTRAL['reference'] if n.startswith('planted') else net_style(n)[0]
+    fig, axes = plt.subplots(3, 3, figsize=(10.5, 9.6))
+    x = np.arange(len(names))
+    for ax, design, title in ((axes[0, 0], 'poster', "a. the poster's design"), (axes[0, 1], 'goals', 'b. with the goals ahead')):
+        for i, n in enumerate(names):
+            r = allres[n]
+            t, tuned = r[f'{design}_trained_t'], r[f'{design}_trained_p'] < 0.05
+            ab, abc = np.mean(tuned & (t < 0)), np.mean(tuned & (t > 0))
+            ax.bar(i, ab, color=STRUCTURE_COLORS[2], width=0.7)
+            ax.bar(i, abc, bottom=ab, color=STRUCTURE_COLORS[3], width=0.7)
+            if f'{design}_untrained_p' in r:
+                ax.plot(i, np.mean(r[f'{design}_untrained_p'] < 0.05), 'o', mfc='white', mec=NEUTRAL['ceiling'], ms=4, mew=0.8)
+        ax.axhline(0.05, color=NEUTRAL['ceiling'], lw=0.6, ls='--')
+        ax.axhspan(*POSTER_TUNED, color=NEUTRAL['maze'], alpha=0.4, lw=0)
+        ax.text(len(names) - 0.5, np.mean(POSTER_TUNED), 'mice (poster)', fontsize=5.5, ha='right', va='center')
+        ax.set_xticks(x, [label(n) for n in names], fontsize=5, rotation=90)
+        ax.set_ylim(0, 1)
+        ax.set_ylabel('share of units tuned')
+        ax.set_title(title, fontsize=7, loc='left')
+
+    ax = axes[0, 2]
+    rng = np.random.default_rng(0)
+    for i, n in enumerate(names):
+        r = allres[n]
+        for which, dx, size in (('trained', 0.0, 4), ('untrained', 0.25, 2.5)):
+            if f'goals_{which}_beta' not in r:
+                continue
+            beta, tuned = r[f'goals_{which}_beta'], r[f'goals_{which}_p'] < 0.05
+            v = beta[tuned & (np.sign(beta) == np.sign(r[f'goals_{which}_t']))]
+            jitter = i + dx + 0.12 * rng.standard_normal(len(v))
+            c = (np.where(v < 0, STRUCTURE_COLORS[2], STRUCTURE_COLORS[3]) if which == 'trained'
+                 else np.full(len(v), NEUTRAL['reference']))
+            ax.scatter(jitter, v, s=size, c=list(c), lw=0)
+    ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
+    ax.set_xticks(x, [label(n) for n in names], fontsize=5, rotation=90)
+    ax.set_ylabel('ABC - AB (s.d.)')
+    ax.set_title('c. the tuned units\' coefficients (grey: untrained)', fontsize=7, loc='left')
+
+    ax = axes[1, 0]
+    for i, n in enumerate(names):
+        r = allres[n]
+        t, tuned, auc = r['goals_trained_t'], r['goals_trained_p'] < 0.05, r['goals_trained_auc']
+        for side, color_ in ((t < 0, STRUCTURE_COLORS[2]), (t > 0, STRUCTURE_COLORS[3])):
+            v = auc[tuned & side]
+            ax.scatter(i + 0.12 * rng.standard_normal(len(v)), v, s=4, color=color_, lw=0)
+    ax.axhline(0.5, color=NEUTRAL['ceiling'], lw=0.5)
+    ax.set_xticks(x, [label(n) for n in names], fontsize=5, rotation=90)
+    ax.set_ylim(-0.03, 1.03)
+    ax.set_ylabel("AUC, ABC's loops against AB's")
+    ax.set_title('d. loop by loop: is the preference systematic?', fontsize=7, loc='left')
+
+    ax = axes[1, 1]
+    for n in names:
+        r = allres[n]
+        ax.plot(range(3), (r['goals_trained_bin_p'] < 0.05).mean(1), marker='o', ms=3, color=color(n), lw=0.8,
+                ls='-' if '_gru_' in n or n.startswith('planted') else '--')
+    ax.axhline(0.05, color=NEUTRAL['ceiling'], lw=0.6, ls='--')
+    ax.set_xticks(range(3), ['legs 3-5', 'legs 6-11', 'legs 12+'])
+    ax.set_ylim(0, 1)
+    ax.set_ylabel('share of units tuned')
+    ax.set_title('e. does it last? (goals design, by legs after reward 3)', fontsize=7, loc='left')
+
+    ax = axes[1, 2]
+    entries = [('beta, bins\n1 and 2', None), ('beta, bins\n1 and 3', None), ('tuned units\'\nloading pct', None),
+               ('beta with the\nevent axis', None), ('in gating\'s\nF1 top 10', None)]
+
+    def where(r):
+        bins, beta, tuned = r['goals_trained_bin_beta'], r['goals_trained_beta'], r['goals_trained_p'] < 0.05
+        load = np.argsort(np.argsort((r['V'] ** 2).sum((0, 1)))) / (len(beta) - 1)
+        out = [np.corrcoef(bins[0], bins[1])[0, 1], np.corrcoef(bins[0], bins[2])[0, 1], load[tuned].mean() if tuned.any() else np.nan,
+               np.corrcoef(beta, r['event_axis'])[0, 1] if 'event_axis' in r else np.nan,
+               np.mean(np.isin(r['gating_f1_top'][:10], np.flatnonzero(tuned))) if 'gating_f1_top' in r else np.nan]
+        return np.array(out)
+    net_points(ax, results, lambda run: where(results[run]), entries)
+    ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
+    ax.set_ylim(-1.05, 1.05)
+    ax.set_title('f. stable across bins? where do they sit?', fontsize=7, loc='left')
+
+    agents = {n: r for n, r in results.items() if 'swap_intact_rule' in r}
+    swaps = [(f'{name} {k}', f'swap_{units}_{mode}_{k}') for k in ('5', '10', '20')
+             for name, units, mode in (('swap', 'top', 'swap'), ('own', 'top', 'own'), ('loading swap', 'loading', 'swap'),
+                                       ('matched swap', 'matched', 'swap'))]
+    swaps += [('axis flip', 'swap_period_flip_axis'), ('matched flip', 'swap_matched_flip_axis')]
+
+    def value(r, key, P, col):
+        base = r['swap_intact_rule'][P, col]
+        if '_matched_' in key:
+            keys = [key.replace('_matched_', f'_matched{j}_') for j in range(5)]
+            return np.mean([r[f'{k}_rule'][P, col] for k in keys if f'{k}_rule' in r]) - base
+        return r[f'{key}_rule'][P, col] - base if f'{key}_rule' in r else np.nan
+    for ax, col, title, ylabel in ((axes[2, 0], 0, "g. context swap: does ABC go back to A after B?", "change in ABC's P(A next)"),
+                                   (axes[2, 1], 1, 'h. context swap: steps from B to A (filled ABC, open AB)', 'change in steps')):
+        for i, (n, r) in enumerate(agents.items()):
+            c, _, _ = net_style(n)
+            xs = np.arange(len(swaps)) + 0.6 * (i / max(len(agents) - 1, 1) - 0.5)
+            ax.plot(xs, [value(r, key, 1, col) for _, key in swaps], 'o', color=c, ms=3.2, lw=0)
+            if col == 1:
+                ax.plot(xs, [value(r, key, 0, col) for _, key in swaps], 's', mfc='white', mec=c, ms=3.2, mew=0.8, lw=0)
+        ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
+        for j in (3.5, 7.5, 11.5):
+            ax.axvline(j, color=NEUTRAL['maze'], lw=0.5)
+        ax.set_xticks(range(len(swaps)), [name for name, _ in swaps], fontsize=5, rotation=90)
+        ax.set_ylabel(ylabel)
+        ax.set_title(title, fontsize=7, loc='left')
+    axes[2, 2].axis('off')
+    handles = [mpl.patches.Patch(color=STRUCTURE_COLORS[2], label='AB-preferring'), mpl.patches.Patch(color=STRUCTURE_COLORS[3], label='ABC-preferring')]
+    handles += [plt.Line2D([], [], color=ARM_COLORS[arm], marker='o', lw=0, ms=4, label=ARM_NAMES[arm])
+                for arm in ARM_COLORS if any(n.startswith(arm + '_') for n in results)]
+    handles += [plt.Line2D([], [], marker='o', mfc='white', mec=NEUTRAL['ceiling'], lw=0, ms=4, label='untrained net')]
+    axes[2, 2].legend(handles=handles, loc='center', frameon=False, fontsize=7)
+    fig.suptitle(f'Units more or less active in one task structure: {len(results)} nets, steps from the third reward on, '
+                 'held-out loops', fontsize=8)
+    fig.subplots_adjust(left=0.07, right=0.99, top=0.95, bottom=0.08, wspace=0.3, hspace=0.75)
+    return fig
+
+
+def plot_structure_performance(table, stats):
+    """
+    Units tuned to task structure against performance across nets (run_periods.py --structure
+    --performance): one point per net (colour: arm; marker: cell; filled 112 training loops, open 57).
+    Top row: the share of units tuned ('goals' design); bottom row: the mean |t| over all units (no
+    threshold). Columns: known legs on a shortest path in AB and in ABC, and ABC's disambiguation
+    (P(C is the next goal after the failed test at A)), over the 12 agents, with Spearman's rho [95%
+    bootstrap CI], p against permutations and p within the strata of arm and training loops; and the
+    3 observers' next-reward accuracy (AB open, ABC filled), without statistics.
+    """
+    setup_style()
+    fig, axes = plt.subplots(2, 4, figsize=(10.5, 5.6))
+    agents = {r: v for r, v in table.items() if 'known AB' in v}
+    observers = {r: v for r, v in table.items() if 'accuracy AB' in v}
+    for row, unit in enumerate(('tuned (goals)', 'mean |t|')):
+        for col, (perf, title) in enumerate((('known AB', 'AB known legs'), ('known ABC', 'ABC known legs'),
+                                             ('disambiguation ABC', 'ABC: C after the failed test at A'))):
+            ax = axes[row, col]
+            for run, v in agents.items():
+                color, marker, _ = net_style(run)
+                ax.plot(v[unit], v[perf], marker, ms=5, color=color, mew=0.9,
+                        mfc=color if str(v['level']) == 'new' else 'white', lw=0)
+            st = stats[f'{unit} ~ {perf}']
+            ax.set_title((f'{"abc"[col]}. {title}\n' if row == 0 else '') +
+                         f"rho {st['rho']:+.2f} [{st['ci'][0]:+.2f}, {st['ci'][1]:+.2f}], p {st['p']:.3f}; "
+                         f"within strata {st['p within strata']:.3f}", fontsize=6.5, loc='left')
+            ax.set_xlabel('share of units tuned' if unit == 'tuned (goals)' else 'mean |t| over units')
+            ax.set_ylabel(title)
+        ax = axes[row, 3]
+        for run, v in observers.items():
+            color = ARM_COLORS[v['arm']]
+            ax.plot(v[unit], v['accuracy AB'], 'o', ms=5, color=color, mfc='white', mew=0.9, lw=0)
+            ax.plot(v[unit], v['accuracy ABC'], 'o', ms=5, color=color, mew=0.9, lw=0)
+        ax.set_xlabel('share of units tuned' if unit == 'tuned (goals)' else 'mean |t| over units')
+        ax.set_ylabel('next-reward accuracy')
+        if row == 0:
+            ax.set_title('d. observers (open AB, filled ABC)', fontsize=7, loc='left')
+    handles = [plt.Line2D([], [], color=ARM_COLORS[a], marker='o', lw=0, ms=5, label=ARM_NAMES[a])
+               for a in ARM_COLORS if any(v['arm'] == a for v in table.values())]
+    handles += [plt.Line2D([], [], color=NEUTRAL['agent'], marker=m, lw=0, ms=5, mfc=NEUTRAL['agent'], label=c.upper())
+                for c, m in (('gru', 'o'), ('lstm', 's'))]
+    handles += [plt.Line2D([], [], color=NEUTRAL['agent'], marker='o', lw=0, ms=5, mfc='white', label='57 training loops')]
+    fig.legend(handles=handles, loc='lower center', ncol=len(handles), frameon=False, fontsize=7)
+    fig.suptitle(f'Units tuned to task structure against performance: {len(agents)} agents and {len(observers)} observers '
+                 '(last quarter of training, held-out loops)', fontsize=8)
+    fig.subplots_adjust(left=0.07, right=0.99, top=0.86, bottom=0.17, wspace=0.42, hspace=0.62)
+    return fig
+
+
+def plot_structure_ablation(results):
+    """
+    The units tuned to task structure ablated (run_periods.py --structure --ablation): set to their
+    pooled level (the mean of the two periods' means) for the whole episode or from the third reward
+    on, against the same number of most plane-loaded units and of units matched in variance and
+    loading (mean of 5, bars their range); the change from intact, one point per net (colour: arm;
+    marker: cell; open: 57 training loops). Sets: all tuned units ('tuned') and the 10 of largest |t|.
+      a-b. agents' known legs on a shortest path, AB and ABC
+      c.   ABC at t*: P(the next goal after the failed test at A is B), AB's reading
+      d.   ABC after B: P(the next goal is A), AB's rule
+      e-f. observers' next-reward accuracy, AB and ABC (offline: the recorded oracle walk)
+    """
+    setup_style()
+    entries = [(f'{set_} {window}\n{label}', set_, window, pick) for set_ in ('tuned', 'top10') for window in ('episode', 'known')
+               for label, pick in (('tuned units', 'top'), ('most loaded', 'loading'), ('matched', 'matched'))]
+
+    def change(res, P, col):
+        intact = res['ablation_intact'][P, col]
+        rows = []
+        for _, set_, window, pick in entries:
+            key = f'ablation_{pick}_{set_}_{window}'
+            if pick == 'matched':
+                v = np.array([res[f'ablation_matched{j}_{set_}_{window}'][P, col] for j in range(5)
+                              if f'ablation_matched{j}_{set_}_{window}' in res]) - intact
+                rows.append((v.mean(), v.min(), v.max()) if len(v) else (np.nan,) * 3)
+            else:
+                v = res[key][P, col] - intact if key in res else np.nan
+                rows.append((v, v, v))
+        return np.array(rows).T
+    agents = {r: v for r, v in results.items() if v['ablation_intact'].shape[1] > 2}
+    observers = {r: v for r, v in results.items() if v['ablation_intact'].shape[1] == 2}
+    fig, axes = plt.subplots(2, 3, figsize=(10.5, 7.2))
+    panels = [(axes[0, 0], agents, 0, 0, 'a. agents: AB known legs'), (axes[0, 1], agents, 1, 0, 'b. agents: ABC known legs'),
+              (axes[0, 2], agents, 1, 2, "c. ABC at t*: P(next is B), AB's reading"),
+              (axes[1, 0], agents, 1, 5, "d. ABC after B: P(A next), AB's rule"),
+              (axes[1, 1], observers, 0, 0, 'e. observers: AB accuracy'), (axes[1, 2], observers, 1, 0, 'f. observers: ABC accuracy')]
+    for ax, nets, P, col, title in panels:
+        if nets:
+            net_points(ax, nets, lambda run, P=P, col=col: change(nets[run], P, col)[0], entries,
+                       errors=lambda run, P=P, col=col: change(nets[run], P, col)[1:])
+        ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
+        for j in (2.5, 5.5, 8.5):
+            ax.axvline(j, color=NEUTRAL['maze'], lw=0.5)
+        ax.tick_params(axis='x', labelsize=4.5, labelrotation=90)
+        ax.set_ylabel('change from intact')
+        ax.set_title(title, fontsize=7, loc='left')
+    handles = [plt.Line2D([], [], color=ARM_COLORS[a], marker='o', lw=0, ms=4, label=ARM_NAMES[a])
+               for a in ARM_COLORS if any(r.startswith(a + '_') for r in results)]
+    handles += [plt.Line2D([], [], color=NEUTRAL['agent'], marker=CELL_MARKERS[c], lw=0, ms=4,
+                           mfc=NEUTRAL['agent'] if c == 'gru' else 'white', label=c.upper()) for c in ('gru', 'lstm')]
+    fig.legend(handles=handles, loc='lower center', ncol=len(handles), frameon=False, fontsize=7)
+    fig.suptitle(f'Units tuned to task structure ablated (set to their pooled level): {len(agents)} agents, '
+                 f'{len(observers)} observers, held-out loops', fontsize=8)
+    fig.subplots_adjust(left=0.07, right=0.99, top=0.93, bottom=0.16, wspace=0.3, hspace=0.75)
     return fig
 
 

@@ -26,6 +26,10 @@ Supervised nets load too (heads and input by objective). A DAgger net acts throu
 head, like an agent. A passive observer (window, stateful) does not act: it watches the
 full-knowledge oracle with 1/6 random moves, as in its training, and is saved as
 <run id>_oracle.npz (record_watcher).
+
+--untrained reads an existing recording and writes <recording>_untrained.npz: the same episodes
+coded by the run's untrained net, its step-0 checkpoint driven with the inputs the trained net saw
+(untrained_record). The trained cell driven the same way must give back the recorded h.
 """
 # %%
 import argparse
@@ -137,6 +141,45 @@ def record_watcher(run_dir, n_loops=151, n_episodes=4, seed=0, balance=None, spl
     return record
 
 
+def drive_states(cell, X):
+    """(T, E, N) activity and (T, E, state_size) state of a cell driven with inputs X from zeros"""
+    cell.eval()
+    with torch.no_grad():
+        state, H, S = cell.init_state(X.shape[1]), [], []
+        for x in torch.as_tensor(X, dtype=torch.float32):
+            state = cell.step(x, state)
+            H.append(cell.hidden(state).numpy()), S.append(state.numpy())
+    return np.array(H), np.array(S)
+
+
+def untrained_record(run_dir, record, tol=1e-3):
+    """
+    The recording as the run's untrained net would code it: the inputs the trained net saw (places,
+    previous rewards and, for agents, previous moves; connectivity.network_inputs) driven through the
+    step-0 checkpoint's cell, from zeros (the window observer: window by window, window_states). h,
+    and an LSTM's state, are replaced; the rest is the recording's. The gate: the trained cell driven
+    the same way gives back the recorded h within tol (float16 storage), or the inputs are not the ones
+    it saw.
+    """
+    from taskspace_rnns.analysis.connectivity import network_inputs
+    agent, args, maze = load_agent(run_dir)
+    untrained, _, _ = load_agent(run_dir, Path(run_dir) / 'checkpoints' / 'step_00000000000.pt')
+    cond = CONDITIONS[args['condition']]
+    goal_input_size = max(cond['periods']) if cond['goal_input'] else 0
+    objective = args.get('objective')
+    X = network_inputs(record, maze, goal_input_size, prev_action=objective not in ('window', 'stateful'))
+    drive = lambda cell: (window_states(cell, X), None) if objective == 'window' else drive_states(cell, X)
+    h, _ = drive(agent.cell)
+    error = np.abs(h - record['h'].astype(np.float32)).max()
+    if error > tol:
+        raise ValueError(f'the trained cell does not give back the recorded h (max |diff| {error:.2g}): wrong inputs')
+    out = dict(record)
+    out['h'], state = drive(untrained.cell)
+    if 'state' in record:
+        out['state'] = state
+    return out, float(error)
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description='Record a trained agent on held-out loops')
     parser.add_argument('run_dir', help='trained_models/<run id>')
@@ -147,6 +190,8 @@ def parse_args():
                         help='episodes per period instead, spread over its loops (two periods: C3, C4)')
     parser.add_argument('--split', default='test', choices=['test', 'train'],
                         help="held-out loops, or the run's own training loops (a frame of reference only)")
+    parser.add_argument('--untrained', action='store_true',
+                        help="code an existing recording with the run's untrained (step-0) net instead")
     return parser.parse_args()
 
 
@@ -158,10 +203,15 @@ if __name__ == '__main__':
     watcher = objective in ('window', 'stateful')
     suffix = '' if args.split == 'test' else f'_{args.split}'
     out = return_paths()['rollouts'] / f"{Path(args.run_dir).name}_{'oracle' if watcher else args.policy}{suffix}.npz"
+    if args.untrained:
+        source, out = out, out.with_name(out.stem + '_untrained.npz')
     if out.exists():
         raise FileExistsError(f'{out} exists; rollouts are never overwritten')
 
-    if watcher:
+    if args.untrained:
+        record, error = untrained_record(args.run_dir, dict(np.load(source, allow_pickle=True)))
+        print(f'trained cell reproduces {source.name}: max |diff| {error:.2g}')
+    elif watcher:
         record = record_watcher(args.run_dir, args.n_loops, args.n_episodes, balance=args.balance, split=args.split)
     else:
         record = record_agent(args.run_dir, args.policy, args.n_loops, args.n_episodes, balance=args.balance,

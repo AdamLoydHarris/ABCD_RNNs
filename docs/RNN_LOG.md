@@ -1863,3 +1863,517 @@ includes the window observers, whose step starts from the state inside the windo
 - Tests: `tests/test_mixed_periods.py` (24 passed, 55 s).
 - The C1 bases are bit-identical to the earlier code in one session; the stored v6 files differ by
   2e-15 (BLAS threads).
+
+## 2026-10-16 — ABC/AB: readouts for shared planes, the superposition test, and stage B (mechanism by period)
+
+**Decisions** (user, 2026-10-15 evening, after stage A):
+- stage B with a planted test of the superposition reading, then stage C;
+- readouts that do not need separate planes, so the RL nets can be compared;
+- commit and push: `7f58eb1`, on the private remote.
+
+**Operational.** The NFS home that holds the conda env was very slow on 2026-10-16: reading torch's
+libraries ran below 1.5 MB/s, and importing numpy, torch and sklearn took 3–14 min of wall time for
+7 s of CPU. The runs were done in long-lived Python processes, which import once and run the repo's
+code (`run_periods.py` through `runpy`, modules reloaded before each job). The results are those of
+the repo's code.
+
+### Readouts for ranks that share their planes (`run_periods.py` v2 = v1 + `extras`)
+- **New readouts:**
+  - `periods.rank_decoding`: Xie's cross-rank matrices within and across periods. A decoder per rank
+    is trained on one period's training loops and applied to the other period's held-out steps.
+  - `periods.map_similarity`: the goal maps compared as patterns over units.
+  - A 'both' alignment in the model comparison: AB's now in blocks 0 and 1, its next in blocks 1
+    and 2.
+- **v1 is unchanged.** v2 adds keys only, through `--extend v1`; the earlier analyses are unchanged
+  by the code that added them.
+- **Planted superposition**, `PlantedPeriodCell(mode='both')`:
+  - ABC runs the usual conveyor;
+  - AB holds now in S0, (next + now)/sqrt 2 in S1 and next in S2;
+  - at an AB reward the new 'now' is extracted from S1, or (`source='next+1'`) taken from S2.
+  - It reproduces stage A's transfer: AB now in ABC now 0.99 and in next 0.68; AB next in next 0.63
+    and in next+1 0.93. The DAgger nets at 112 loops gave 0.71–0.78, 0.66–0.76, 0.51–0.79 and
+    0.72–0.90.
+
+**ABC's rank decoders on AB's held-out steps**, P(decoded = AB's goal); chance 1/8:
+
+| nets | ABC now → AB now | ABC next → AB now | ABC next → AB next | ABC next+1 → AB next |
+|---|---|---|---|---|
+| DAgger, 112 loops (4) | 0.55–0.69 | 0.33–0.58 | 0.17–0.29 | 0.70–0.79 |
+| DAgger, 57 loops (4) | 0.43–0.56 | 0.35–0.39 | 0.26–0.33 | 0.59–0.65 |
+| RL (4) | 0.54–0.73 | 0.37–0.50 | 0.21–0.30 | 0.71–0.79 |
+| window (2), stateful (1) | 0.90–0.93 | 0.45–0.52 | 0.45–0.50 | 0.79–0.92 |
+| planted shared / top / both | 1.00 / 1.00 / 1.00 | 0.00 / 0.13 / 0.17 | 1.00 / 0.09 / 0.17 | 0.07 / 1.00 / 1.00 |
+
+- **Within ABC**, the same decoders confuse ranks little: the 'next' decoder reads ABC's now
+  0.06–0.15 of the time.
+- **AB's decoders on ABC agree:**
+  - AB's now decoder reads ABC's now at 0.29–0.59 and ABC's next at 0.19–0.30;
+  - AB's next decoder reads ABC's next+1 at 0.45–0.59 and ABC's next at 0.21–0.32.
+- **Reading.** Every agent, RL included, aligns AB with ABC by recency:
+  - AB's goal just reached is read like ABC's goal just reached (next+1);
+  - AB's current goal is read like ABC's 'now' and like ABC's 'next'. In AB the current goal is
+    also the goal reached two rewards ago, which is what ABC's 'next' holds.
+  - So by these readouts the RL nets are no different from DAgger. They could not be read by plane.
+- **Map similarity cannot separate the alignments in the nets.** Their ABC ranks' maps are
+  themselves alike: now~next 0.57–0.85 and next~next+1 0.42–0.71, against 0.02–0.17 planted.
+- **The model comparison does not pick 'both'.**
+  - 'top' is best in 11 of the 12 agents, by 0.002–0.010 (shared by 0.001 in RL GRU s2); split is
+    best in the window observers.
+  - 'both' falls below shared in all 15 nets.
+  - The planted 'both' wins it by only 0.008.
+  - The one-hot design forces equal weights on the two copies, which the nets do not have.
+
+### Stage B: the mechanism by period (`run_periods.py --mechanism`, v2)
+
+All of it is read in each period's training-loop frame, on held-out steps.
+
+**Jacobian blocks in maze coordinates.** v1 read the blocks in each plane's own two axes. There a
+gain (trace/2) between two planes depends on how each plane's axes happen to lie. In the DAgger nets
+next → now had gain about 0 but norm 0.6–1.1, a rotation of axes rather than no shift. v2 maps each
+plane's coordinates to maze coordinates through its own node map (`periods.maze_maps`,
+`in_maze_frame`), where a shift that carries a map unchanged is the identity. Planted, at AB's
+reward steps:
+- shared: now ← next +1.06;
+- top: now ← next+1 +0.68;
+- both: now ← now −0.96, now ← next +1.46, next ← now −0.58;
+- both from next+1: now ← next+1 +0.67.
+- At ABC's reward steps every mode gives now ← next +1.06 and next ← next+1 +0.64.
+
+The nets, in ABC's frame:
+
+| nets | AB reward: now ← now | now ← next | now ← next+1 | next ← now | ABC reward: now ← next |
+|---|---|---|---|---|---|
+| DAgger GRU, 112 loops (2) | +0.85, +1.01 | +0.51, +0.56 | +0.04, +0.04 | −0.12, −0.27 | +0.30, +0.32 |
+| DAgger GRU, 57 loops (2) | +0.80, +0.82 | +0.39, +0.43 | +0.03, +0.05 | −0.22, −0.23 | +0.26, +0.27 |
+| RL GRU (2) | +1.11, +1.14 | +0.31, +0.67 | +0.11, +0.14 | −0.05, −0.45 | +0.27, +0.46 |
+
+- **AB's new 'now' comes from ABC's 'next' plane, not from next+1.** That rules out the 'top' and
+  'both from next+1' dynamics. The shift into 'now' is larger at AB's rewards than at ABC's.
+- **Not a one-step shift.** Unlike any planted mode, the nets hold much of 'now' through the reward
+  step (now ← now +0.7 to +1.1). For a vector to the goal, which is near zero on arrival, this costs
+  little.
+- **On hold steps**, 'now' and 'next' stay coupled in the DAgger nets, more in AB:
+  - now ← next +0.21 to +0.25 and next ← now −0.29 to −0.40 in AB;
+  - +0.18 to +0.21 and −0.17 to −0.21 in ABC;
+  - the planted cells give 0.
+  - The negative next ← now is the sign the planted 'both' predicts for rebuilding S1 (−0.58),
+    weaker.
+- **The observers can't be read in this frame.** Their 'now' maps are nearly one-dimensional
+  (condition numbers 30 and 68 in the window nets; 'now' near a one-hot, as the objective analysis
+  found).
+- **The LSTMs** have no Jacobians: their state is not their activity.
+
+**Lesions of each ABC plane** in the state entering the end of lap 1 (reward 2 in AB, 3 in ABC).
+Each period's 240 or 242 held-out episodes are rerun apart, paired with an intact rerun; values are
+the change in the shortest-path rate, with bootstrap 95% intervals. The DAgger GRUs:
+
+| plane | AB, leg +0 | ABC, leg +0 | ABC, leg +1 |
+|---|---|---|---|
+| now | −0.02 to −0.03 | −0.04 to −0.12 | ≈ 0 |
+| next | −0.20 to −0.33 (every interval at or below −0.15) | −0.14 to −0.29 | −0.12 to −0.20 |
+| next+1 | −0.00 to −0.04 (intervals from [−0.07, −0.02] to [−0.02, +0.01]) | ≈ +0.03 | −0.07 to −0.31 |
+| 5 random planes, mean | within ±0.05 | | |
+
+- **In ABC**, the conveyor's diagonal: next breaks the next leg, next+1 the leg after.
+- **In AB**, only ABC's 'next' plane matters for the next leg. AB's retrospective copy in ABC's
+  'next+1', which the decoders read best, is not needed for it.
+- **The RL GRUs** lose shortest legs to every plane's lesion over several legs, but not to random
+  planes. That is what planes sharing their dimensions predict.
+  - In ABC: −0.04 to −0.34 in both nets.
+  - In AB: −0.05 to −0.20 in s2, and up to −0.13 in s3, whose next leg barely changes.
+
+**Readout** (each ABC plane set to its mean on each period's held-out steps; KL of the output from
+intact). The output reads ABC's 'now' in both periods:
+- DAgger GRUs: 0.55–0.85 on AB's steps and 0.99–1.45 on ABC's, against 0.03–0.13 for next and
+  ≤ 0.03 for next+1;
+- DAgger LSTMs: now 0.46–0.64 and 0.73–1.15;
+- RL: now 0.93–3.95 and 2.53–4.53, next 0.24–1.34 (shared dimensions again);
+- observers, next-reward head: now first, except the stateful net on AB's steps, which reads next
+  more (0.49 against 0.22).
+
+**Reading.**
+- **One conveyor.** At an AB reward it moves ABC's 'next' into 'now', as at an ABC reward, and the
+  output reads 'now' in both periods.
+- **AB's goals are also held by recency.** The goal just reached sits in ABC's 'next+1', and the
+  current goal also in 'next'. Decoders read these copies best, in RL as in DAgger.
+- **The copies' roles differ:** the behaviour of the next leg uses the prospective one, in 'next';
+  lesioning 'next+1' does not hurt AB.
+- **Neither planted mode is the nets' mechanism.**
+  - The planted superposition reproduces the static content, but its dynamics (now ← now −0.96)
+    don't match the nets' (+0.85 to +1.01).
+  - The nets hold 'now' through a reward and couple 'now' with 'next' on hold steps.
+  - The step that tells AB from ABC is next (stage C).
+
+**Outputs.**
+- `data/results/periods_<run>_v2` (15 nets and 6 planted modes) and
+  `periods_mechanism_<run>_v2` (v1: blocks in each plane's own axes, superseded);
+- figures `mixed_periods/2026-10-16_0931_{summary,transfer,blocks,lesions}_v2`. The 0925 and 0930
+  versions are superseded: the blocks title overlapped, and the summary repeated a planted mode.
+- **Tests:** `tests/test_mixed_periods.py`, 34 passed (82 s), with:
+  - the planted superposition: its transfer and its alignment in the model comparison;
+  - the decoders and map similarity on the planted modes;
+  - the maze-frame Jacobians against each mode's predicted gains.
+
+## 2026-10-16 (afternoon) — ABC/AB stage C: the step that tells AB from ABC; units that gate the flows
+
+**Decisions** (user, 2026-10-16, after stage B): "lets move on to the next stages, and also look for
+neurons that do some 'gating' that control the flow of information across the subspaces".
+- Flows: all three. F1 is the reward step's next → now shift and its AB/ABC difference; F2 the ABC
+  disambiguation; F3 the hold steps' now ↔ next coupling.
+- Methods: all routes (attribution, responses, weights), tested by clamping.
+- Cells: GRUs now, LSTMs' gates by plane only.
+- Stage D: the lag code and the untrained baseline; the poster's analyses skipped for now.
+
+Methods: [`methods/11_mixed_periods.md`](methods/11_mixed_periods.md), stage C and gating.
+
+### Stage C (`run_periods.py --event`, v2)
+
+**The event.** t* is the step whose input first shows A after the second reward. Every net tests
+AB, so every AB episode has it (it is reward 3). ABC episodes have it at 0.78–0.81 (DAgger) and
+0.67–0.79 (RL); the rest found C before testing A. GRU agents: 168–198 ABC and 240 AB episodes with
+the event.
+
+**Before t*, A and B already sit where ABC's reading needs them** (ABC's episodes, the step before
+t*; ABC's rank decoders, trained on the training loops; chance 0.125):
+
+| nets | 'next' reads A | 'next+1' reads B | 'next' reads B | 'now' reads A |
+|---|---|---|---|---|
+| DAgger GRU, 112 loops (2) | 0.61, 0.54 | 0.83, 0.89 | 0.15, 0.12 | 0.73, 0.59 |
+| DAgger GRU, 57 loops (2) | 0.49, 0.37 | 0.72, 0.78 | 0.28, 0.20 | 0.53, 0.63 |
+| DAgger LSTM (4) | 0.40–0.70 | 0.64–0.87 | 0.08–0.23 | 0.41–0.63 |
+| RL GRU (2) | 0.39, 0.36 | 0.66, 0.37 | 0.20, 0.23 | 0.40, 0.47 |
+| RL LSTM (2) | 0.31, 0.17 | 0.56, 0.64 | 0.30, 0.21 | 0.40, 0.43 |
+| planted up-shift / both / recency | 0.00 / 0.18 / 1.00 | 0.14 / 1.00 / 1.00 | 0.99 / 0.12 / 0.00 | 1.00 |
+
+- The nets sit between the planted 'both' and 'recency' cells, nearer recency in DAgger. B, just
+  reached, is in 'next+1' (0.37–0.89), and A, being tested, is in 'next' (0.17–0.70) as well as in
+  'now'. AB's own conveyor ('next' = B, the up-shift's) reads 0.08–0.30.
+- So at t* only 'now' has to change, from A to a search for C.
+
+**The step's Jacobian at t*** (ABC's planes, maze coordinates; 6 GRU agents):
+- now ← now 0.79–0.92, next ← now −0.26 to +0.05, next+1 ← next −0.11 to +0.13;
+- the planted up-shift gives next ← now 0.90 and next+1 ← next 1.30; every planted mode clears
+  'now' (≤ 0.00);
+- t* minus control arrivals: now ← now +0.03 to +0.08 (RL s2 +0.31), next ← now −0.12 to +0.07
+  (RL s2 −0.23).
+- No up-shift, and no clearing of 'now' through the recurrence. A vector to the goal is near zero
+  on arrival, so the input can reset it.
+
+**The state splits along one direction at t*.** The period axis is ABC's mean activity 1–3 steps
+after t* minus AB's, on the training loops. On held-out episodes, 0 = AB's post-event mean and
+1 = ABC's:
+- the step after t*: AB −0.09 to +0.08, ABC 0.94–1.05 (12 nets);
+- the step before: AB 0.51–0.96, ABC 0.43–0.70, between the two;
+- 10 steps after: AB 0.09–0.36, ABC 0.25–0.61. The split is transient on this axis. The planted
+  cells, which are told the period, hold it (ABC 0.81–0.86).
+- A logistic period decoder (all steps after lap 1) reads it weakly: P(ABC) 10 steps after t* is
+  0.48–0.77 in ABC against 0.28–0.59 in AB (planted 1.00 and 0.00).
+- The axis is the difference between an unrewarded and a rewarded arrival at A. It carries the
+  test's outcome as much as the period.
+
+**Causal: removing the axis from t* on breaks the search for C, not AB** (paired reruns; the
+controls are 5 random axes in the top 20 principal axes with the period axis's activity variance):
+
+| net | ABC intact: P(B), steps | projected: P(B) (matched) | projected: steps (matched) | flipped: steps (matched) | AB steps: intact → projected (matched) |
+|---|---|---|---|---|---|
+| DAgger GRU 112 s2 | 0.13, 6.6 | 0.30 (0.14 [0.12, 0.18]) | 20.2 (7.2 [6.5, 8.3]) | 24.5 (7.9 [6.5, 11.3]) | 6.3 → 5.8 (8.6) |
+| DAgger GRU 112 s3 | 0.10, 6.7 | 0.35 (0.14 [0.13, 0.15]) | 21.1 (7.3 [6.8, 8.0]) | 19.6 (8.0 [7.1, 8.7]) | 5.6 → 5.9 (6.8) |
+| DAgger GRU 57 s2 | 0.12, 7.2 | 0.24 (0.17 [0.12, 0.19]) | 12.6 (8.3 [7.4, 10.1]) | 14.6 (9.0 [7.2, 11.6]) | 6.1 → 7.1 (7.6) |
+| DAgger GRU 57 s3 | 0.15, 8.6 | 0.31 (0.21 [0.15, 0.35]) | 16.5 (9.0 [8.4, 9.8]) | 21.9 (10.2 [8.1, 12.1]) | 5.5 → 6.5 (7.4) |
+| RL GRU s2 | 0.32, 8.3 | 0.43 (0.33 [0.30, 0.36]) | 25.0 (10.9 [8.0, 16.0]) | 24.9 (10.7 [7.6, 15.0]) | 5.7 → 7.4 (6.7) |
+| RL GRU s3 | 0.56, 9.9 | 0.61 (0.57 [0.52, 0.61]) | 35.2 (17.2 [9.9, 32.0]) | 33.1 (19.6 [9.0, 39.7]) | 6.0 → 6.9 (6.6) |
+
+- (Correction, later on 2026-10-16: the flipped column is superseded by stage C v3. The flip mirrored
+  each projection about the wrong point; corrected, it is beyond every matched axis in all 6 agents.
+  See the late-afternoon entry.)
+- In ABC the steps to C go up 1.7–3.6-fold when the axis is projected out. That is beyond every
+  matched axis in all 6 nets projected and in 5 of 6 flipped; RL s3 is fragile to any axis of that
+  variance (matched up to 32–40 steps).
+- The agents also go to B more often: +0.05 to +0.25, beyond the matched range in 4 of 6 nets.
+- AB barely changes (B is still the next goal in every episode). The matched axes cost AB more
+  steps than the period axis does in 4 of 6 nets.
+- v1's controls were axes drawn from all directions, which carry 5–8 times less activity variance
+  (the period axis carries 4–6% of the total, like the 4th–7th principal axis). v2 reproduces v1's
+  other values exactly.
+
+### Gating (`run_periods.py --gating`, v3; 9 GRUs, 6 agents)
+
+Each flow is a block gain per sample, in ABC's planes and maze coordinates. Its change between two
+conditions is attributed to the units of $h_{t-1}$ and to the inputs by integrated gradients;
+completeness error ≤ 0.02 in every net.
+
+**What carries the changes:**
+
+| contrast | DAgger GRU (4) | RL GRU (2) |
+|---|---|---|
+| F1 period: Δ now ← next, AB → ABC rewards | −0.12 to −0.25 | −0.22, −0.02 |
+| its share in the units (the rest is the inputs) | 1.02–1.07 | 1.10, 2.2 |
+| F1 trigger: Δ now ← next, ABC hold → reward | +0.09 to +0.17, the inputs +0.15 to +0.24 | +0.15, +0.13; inputs +0.11, +0.09 |
+| top 5 units' share of |attribution| (F1 period; Gaussian 0.12, planted gate unit 1.00) | 0.16–0.19 | 0.25, 0.25 |
+
+(RL s3's F1 period change is only −0.016, so its unit share is unstable.)
+- The period difference in the shift is in the state, as it must be (the inputs are the same), and
+  spread over many units. A reward drives the shift itself through the input.
+- **The routes disagree.** Rank correlations across units of F1's |attribution| with |response|
+  are −0.10 to +0.23, and with the drive onto 'now''s update gate and candidate −0.08 to +0.31.
+  In the planted gate cell it is 0.05, so this is expected even with a gate.
+- **The top units aren't period units.**
+  - F1's top 10 lean towards the planes (loading percentile 0.64–0.80; 0.5 by chance).
+  - In the agents they have a stage A period offset no more often than all units (0.0–0.3 against
+    0.12–0.33).
+  - In RL they are holding units (update gate z 0.54–0.71 against 0.36–0.39), with the same z in
+    AB and ABC.
+
+**Clamps** (the top $k$ units set to the other period's mean from the end of lap 1; change in
+ABC's known legs; intact 0.64–0.77):
+
+| net | F1, k = 5: top / units of largest loading / matched (range) | F1, k = 20: top / loading / matched |
+|---|---|---|
+| DAgger GRU 112 s2 | −0.031 / −0.036 / −0.029 [−0.047, −0.014] | −0.160 / −0.238 / −0.070 |
+| DAgger GRU 112 s3 | −0.022 / −0.077 / −0.017 | −0.124 / −0.163 / −0.091 |
+| DAgger GRU 57 s2 | −0.013 / −0.049 / −0.014 | −0.075 / −0.190 / −0.085 |
+| DAgger GRU 57 s3 | −0.015 / −0.022 / −0.012 | −0.088 / −0.095 / −0.054 |
+| RL GRU s2 | −0.126 / −0.148 / −0.006 [−0.010, +0.000] | −0.166 / −0.216 / −0.032 |
+| RL GRU s3 | −0.132 / −0.099 / −0.007 [−0.033, +0.010] | −0.218 / −0.188 / −0.031 |
+
+- In RL, 5 units cost 0.13 of ABC's known legs (and 0.14–0.19 of AB's) where matched units cost
+  0.01. But so do the 5 units of largest plane loading, which the matched units can't reach.
+  F3's top units are as harmful ('other', −0.09 to −0.11).
+- So the clamps find the units that carry the planes most, not gates.
+- F2 clamps at t* (k = 5–20, to the mean after control arrivals) move P(next goal is B) by −0.04
+  to +0.06, at most 0.03 beyond the matched units' range. The period axis moved it +0.05 to +0.25.
+
+**LSTMs** (6; gates by plane, weighted by squared loading on ABC's planes of h):
+- at ABC's rewards against hold steps, the forget gate drops on every plane:
+  - in the DAgger LSTMs by 0.15–0.16 on 'now', against 0.04–0.12 on 'next' and 'next+1';
+  - in RL by 0.02–0.10, about evenly;
+  - the input gate on 'now' rises 0.04–0.07;
+- ABC's rewards against AB's: forget +0.01 to +0.04 in all 18 planes (AB's rewards forget more,
+  with AB's stronger shift); input −0.01 to −0.05 in the DAgger LSTMs, mixed in RL.
+
+**Reading.**
+- **No gating neurons.** In no net is a small set of units the switch between the periods' flows.
+  The period's effect on the shift is carried by the state, spread over many units. The units that
+  matter most when clamped are those that carry the planes.
+- **The disambiguation is prepared, not switched.** Before the test at A, both of ABC's back ranks
+  are already loaded (A in 'next', B in 'next+1'). The test's outcome is then written along one
+  direction of the population, which ABC's search for C needs and AB does not. On that axis the
+  outcome fades within about 10 steps.
+- **Caveat:** the event axis is defined by the outcome at A. Whether a lasting period code exists
+  elsewhere is not settled; the period decoder reads one only weakly.
+
+**Outputs.**
+- `data/results/periods_event_<run>_v2` (12 nets, 3 planted; v1 superseded: weak control axes);
+- `periods_gating_<run>_v3` (9 GRUs, 6 LSTMs, 2 planted gates; v1 random units unmatched, v2 no
+  loading control: superseded);
+- figures `mixed_periods/2026-10-16_1233_event_v2` and `2026-10-16_1234_gating_v3`. The 1214, 1216,
+  1221 and 1233 gating versions are superseded (label overlaps, an older tag).
+- **Tests:** `tests/test_mixed_periods.py`, 47 tests; quick suite 180 passed (7.5 min). New tests
+  cover:
+  - the event table and the online hook;
+  - the planted modes' event readouts;
+  - `flow_gain` against the Jacobian and finite differences;
+  - the planted gate found by attribution;
+  - the clamp hooks, matched units, matched axes, the LSTM gates and the synthesis.
+
+## 2026-10-16 (late afternoon) — units more or less active in one task structure (the poster's result); corrections to stage C
+
+**Requests** (user, 2026-10-16):
+- "beyond gating neurons, are there any neurons that are systematically more or less active in either
+  task structure? (one of the poster results)";
+- then "plot those units too, the ones that fire preferentially. similar plots to poster";
+- on the plan: "schematic figure of glm please".
+- Decisions: a causal context swap; both GLM designs (the poster's terms, and with the goals ahead).
+
+Methods: [`methods/11_mixed_periods.md`](methods/11_mixed_periods.md), "Task structure".
+- **Samples:** steps from the third reward on, when both periods know theirs.
+- **GLM per unit:** fitted on the training loops, with input-combination means removed and goal
+  progress, plus the goals ahead in the 'goals' design.
+- **Test, loop by loop** (as the poster's sessions): each held-out loop's mean residual, Welch's t of
+  ABC's 22 loops against AB's 6, and p against 2,000 permutations of the loops' labels.
+- **Chance:** 0.055–0.070 of units, measured on noise.
+- **Untrained baseline:** each run's step-0 net driven with the same inputs (`rollout.py
+  --untrained`). All 30 recordings pass the gate: the trained cell gives back its h, max |diff|
+  0.00025.
+
+**Units tuned to task structure** (p < 0.05; 128 units per net):
+
+| net | poster design: tuned (AB-, ABC-preferring) | goals design: tuned (AB-, ABC-preferring) | untrained net, goals design |
+|---|---|---|---|
+| DAgger GRU, 112 loops, s2 / s3 | 0.02 / 0.03 | 0.15 (0.04, 0.11) / 0.12 (0.09, 0.04) | 0.00 / 0.00 |
+| DAgger GRU, 57 loops, s2 / s3 | 0.03 / 0.02 | 0.04 / 0.02 | 0.01 / 0.02 |
+| DAgger LSTM, 112 loops, s2 / s3 | 0.03 / 0.00 | 0.12 (0.07, 0.05) / 0.03 | 0.00 / 0.01 |
+| DAgger LSTM, 57 loops, s2 / s3 | 0.05 / 0.05 | 0.02 / 0.04 | 0.02 / 0.02 |
+| RL GRU s2 / s3 | 0.03 / 0.04 | 0.08 (0.02, 0.05) / 0.05 | 0.02 / 0.02 |
+| RL LSTM s2 / s3 | 0.02 / 0.04 | 0.02 / 0.07 | 0.00 / 0.02 |
+| window GRU s2 / s3 | 0.11 / 0.15 | 0.16 (0.10, 0.06) / 0.20 (0.09, 0.11) | 0.00 / 0.00 |
+| stateful GRU s2 | 0.05 | 0.18 (0.09, 0.09) | 0.00 |
+| planted, with / without a context axis | 0.80 / 0.70 | 0.85 / 0.80 | |
+
+- **Above chance:**
+  - in the 112-loop DAgger GRUs (0.12–0.15), one DAgger LSTM (0.12) and the three observers
+    (0.16–0.20), with both directions present;
+  - marginal in RL GRU s2 (0.08) and RL LSTM s3 (0.07); at chance in the rest.
+  - The untrained nets are at 0.00–0.02, so training makes these units.
+- **Far below the poster's third.** With the poster's own terms the agents are at 0.00–0.05. The
+  goals differ from loop to loop, and that swamps the structure term until the goals are modelled.
+- **Systematic across tasks:** a tuned unit's AUC, ABC's loops against AB's, is 0.09–0.22 for
+  AB-preferring units and 0.79–0.90 for ABC-preferring ones. Effects are 0.15–0.30 s.d. (median
+  |β|; DAgger LSTM 57 s2 0.08, the RL LSTMs 0.49 and 0.58).
+- **Stable along the episode:** β correlates across units 0.80–0.96 between legs 3–5, 6–11 and 12+.
+  The untrained nets' β correlates 0.44–0.91 too, so stability alone doesn't mark a structure code.
+- **The planted cell without a context axis has 70–80% tuned.** Its ABC-only rank's code has a
+  non-zero mean, and the GLM can't tell such a rank from a context, in either design. A mouse cell
+  tuned to a rank only ABC has would count the same.
+- **Where the tuned units sit:**
+  - plane loading percentile 0.27–0.58, so not especially in the planes;
+  - β correlates with stage C's event axis across units: +0.18 to +0.39 in the DAgger nets, +0.42
+    and +0.26 in the RL LSTMs, −0.09 and −0.06 in the RL GRUs;
+  - they make up 0–5 of gating's F1 top 10.
+
+**The context swap** (GRU agents; the 10 units of largest |β| clamped at every step from the
+third reward on; change from intact):
+
+| net | ABC intact: P(A next after B) | swap (to the other period's mean) | own (to their own mean) | most-loaded units, swap / own | matched units, swap |
+|---|---|---|---|---|---|
+| DAgger GRU 112 s2 | 0.08 | +0.23 | +0.16 | +0.19 / +0.17 | +0.10 |
+| DAgger GRU 112 s3 | 0.10 | +0.14 | +0.02 | +0.14 / +0.13 | +0.08 |
+| DAgger GRU 57 s2 | 0.22 | +0.13 | +0.08 | +0.16 / +0.12 | +0.10 |
+| DAgger GRU 57 s3 | 0.23 | +0.06 | +0.01 | +0.11 / +0.10 | +0.06 |
+| RL GRU s2 | 0.18 | +0.11 | +0.04 | +0.13 / +0.14 | +0.03 |
+| RL GRU s3 | 0.14 | +0.08 | +0.02 | +0.15 / +0.11 | +0.03 |
+
+- **The level matters, a little.**
+  - For the structure units, swap minus own is +0.05 to +0.12 in all 6 agents. Setting them to AB's
+    level makes ABC go back to A more often than clamping them at their own level does.
+  - For the most plane-loaded units the same difference is −0.01 to +0.04: losing their variation
+    is what hurts, not their level.
+- **Not a switch of rule:**
+  - the steps from B to A lengthen in both periods (swap, k = 10: AB +0.29 to +1.45, ABC +0.34 to
+    +1.21), where a swapped context would shorten ABC's;
+  - every clamp, the controls included, raises P(A next), so disruption alone sends some agents to A.
+- **The sustained period axis** (ABC's mean minus AB's from the third reward on, mirrored): ABC's
+  P(A next) +0.06 to +0.11. That is beyond the variance-matched axes only in RL (+0.11 and +0.09,
+  against maxima +0.08 and +0.07). Unlike stage C's event axis, it isn't what the DAgger agents need.
+
+**Reading.**
+- Units systematically more or less active in one structure exist in the nets that learned most
+  (the 112-loop DAgger GRUs and the observers): about a sixth of the units, in both directions,
+  consistent across new loops and through the episode. Most agents have few or none.
+- They are not a context switch. Clamping them to the other structure's level nudges ABC toward
+  AB's rule (+0.05 to +0.12) but mostly disrupts.
+- Against the poster: the nets' share is half the mice's third or less, and with the poster's terms
+  alone it is near chance in the agents. In a code like the nets', the poster's GLM would also count
+  units that carry a rank only one structure holds (the planted 70–80%).
+
+**Corrections.**
+- **Stage C v3** (`periods_event_<run>_v3`). `EventHook`'s flip computed $(h - o)\cdot u$ with $o$ a
+  projection value, so v1 and v2 mirrored about $o\sum_i u_i$, not $o$. Corrected, ABC's steps to C
+  with the axis flipped are:
+  - DAgger 17.3, 25.0, 19.5 and 18.0, against matched axes' 8.7, 10.2, 7.3 and 7.9 (maxima 10.9,
+    11.6, 8.4, 8.6);
+  - RL 25.7 and 39.0, against 10.7 and 18.5 (maxima 15.5, 36.1);
+  - beyond every matched axis in all 6 agents (v2: 5 of 6). P(next goal is B) is 0.31–0.44 in
+    DAgger (matched 0.16–0.28). AB's steps are 6.1–8.1, against 5.5–6.3 intact.
+  - Everything else is identical to v2. The 2026-10-16 afternoon entry's flipped column is
+    superseded.
+- **Stage A's period-unit fractions** (`period_units`, 0.08–0.39) are superseded for this question.
+  - Its samples begin AB at reward 2, while the net still tests A.
+  - Its R² test against loop-label shuffles flagged 0.06–0.10 on noise, but no untrained-net unit
+    below p 0.2.
+  - Here v1 used that test and is superseded by v2.
+  - My first account of v1's behaviour (AB's loops holding 4 times ABC's episodes) didn't hold up on
+    noise; why it put no untrained unit below p 0.2 is not established.
+
+**Operational.** The interactive allocation's 64 GB limit OOM-killed two of three worker processes
+(cgroup `oom_kill 2`, peak 68.7 GB, with the VS Code servers using about 20 GB). Their jobs were rerun
+on the third worker and a fresh one; two workers since.
+
+**Outputs.**
+- `data/results/periods_structure_<run>_v2` (15 nets, 2 planted; v1 superseded);
+- the untrained recordings `data/rollouts/<run>_<policy>[_train]_untrained.npz` (30);
+- `periods_event_<run>_v3`;
+- figures:
+  - `mixed_periods/2026-10-16_1433_structure_v2` (summary);
+  - `2026-10-16_1436_structure_glm_v2` (the GLM's schematic; 1433 and 1435 superseded: old test
+    panel, equation overlap);
+  - `2026-10-16_1433_structure_examples_<run>_{goals,poster}_v2`, 34 pages in the poster's style;
+  - `2026-10-16_1433_event_v3`.
+- **Tests:** `tests/test_mixed_periods.py`, 55; quick suite 188 passed (8 min). New:
+  - the planted context unit found, and the extra rank's units flagged;
+  - calibration on noise;
+  - the trace;
+  - StructureHook, and EventHook's corrected flip;
+  - rule_rates;
+  - untrained recordings.
+
+## 2026-10-16 (evening) — task-tuned units against performance across nets; a true ablation
+
+**Requests** (user): "can you correlate fraction of task-tuned units with performance across
+networks? and did youdo the causal ablation test with these units>=?"
+- **The earlier test was a clamp, not an ablation.** The context swap set the top units to the other
+  period's mean, or their own, from the third reward on. It never removed their structure signal or
+  acted at t*.
+- **Chosen:** a true ablation on the 6 GRU agents, the 6 LSTM agents (h and c) and the 3 observers
+  (offline). Methods: methods 11, "Task structure".
+
+**Across nets** (`periods_structure_performance_v2_r3`; r1 and r2 superseded: permutation p without
+the observed order, and the within-strata test sampled rather than exact):
+
+| tuned fraction ('goals' design) against | ρ (12 agents) | 95% CI | p | p within strata (exact) |
+|---|---|---|---|---|
+| AB known legs | +0.24 | −0.48, +0.69 | 0.46 | 0.64 |
+| ABC known legs | +0.19 | −0.53, +0.79 | 0.54 | 0.97 |
+| mean of the two | +0.49 | −0.09, +0.92 | 0.11 | 0.74 |
+| ABC: C after the failed test at A | +0.26 | −0.46, +0.72 | 0.41 | 0.67 |
+
+- Performance is each held-out test averaged over the last quarter of the budget (21 tests; checked
+  by hand for one net).
+- **No reliable relation.** The trend runs between strata: the 112-loop DAgger nets are best on
+  both axes, the 57-loop ones low on both, and the RL nets have few tuned units at every level of
+  performance. Within strata nothing remains.
+- The threshold-free mean |t| gives ρ −0.36 to +0.57 (p ≥ 0.056). Its one within-strata p below 0.05
+  (ABC known legs, 0.012, negative) is one of 18 tests, and it follows GRU against LSTM within each
+  stratum.
+- The poster design's fractions give ρ −0.37 to −0.13.
+- **Observers** (3, accuracy 0.83–0.99) have 16–20% tuned: too few nets for statistics.
+
+**Ablation** (`periods_structure_ablation_<run>_v1`):
+- **Setup:** all tuned units set to their pooled level (no structure left in them) at every step,
+  against 5 matched sets and the same number of most plane-loaded units.
+- **Intact checks:** paired reruns are intact by construction. Each observer's unclamped drive gives
+  its recorded accuracy exactly (0.931/0.992, 0.938/0.992, 0.859/0.961).
+
+| nets | AB | ABC | ABC at t*: P(next goal B) |
+|---|---|---|---|
+| agents, 12 | beyond the matched range, worse in 7 (−0.06 to −0.28 known legs; e.g. DAgger GRU 112 s2 −0.16 against −0.05 [−0.12, −0.00], DAgger LSTM 112 s2 −0.23, RL LSTM s3 −0.28); slightly better in 3 (+0.01 to +0.03); within in 2 | worse in 7, by less (−0.02 to −0.19; DAgger GRU 112 s2 −0.19 against −0.14 [−0.17, −0.12]); better in 2; within in 3 | within the matched range in 9; beyond by at most 0.02 in 3 |
+| window observers, 2 | accuracy −0.83 and −0.71, against −0.28 and −0.27 [down to −0.40, −0.52] | −0.22 (within) and −0.25 (beyond [−0.19, −0.13]) | |
+| stateful observer | −0.37 (at the matched range's edge, −0.38); 10 strongest −0.30 against −0.10 [−0.20, −0.04] | −0.13, less than matched (−0.20) | |
+
+- **The tuned units matter, chiefly to AB:** removing their structure signal costs AB more than
+  ablating as many matched units, in most nets. The window observers' AB predictions collapse. ABC's
+  costs are smaller, and the switch at t* is untouched.
+- **They are not special among the units that matter.** The same number of most plane-loaded units
+  costs more in 26 of 30 nets × periods. The exceptions are all in AB: DAgger GRU 57 s3, RL LSTM s3
+  and both window observers.
+- **The window doesn't matter:** clamping only from the third reward on costs about as much as the
+  whole episode, since most legs come after it.
+- **The 10 units of largest |t|** cost no more than matched units in most agents. Exceptions in AB:
+  DAgger GRU 112 s3, RL GRU s2 and RL LSTM s3 (DAgger GRU 57 s3 at the range's edge), and window s3
+  (AB −0.72 against −0.07).
+
+**Reading.**
+- The units tuned to task structure are used: removing their structure signal hurts, most in AB,
+  beyond as many matched units.
+- They are not a context switch. The ABC disambiguation at t* doesn't need them, and swapping their
+  level doesn't swap the rule (late afternoon).
+- They are not the most important units: the planes' main carriers matter more.
+- How many there are doesn't track performance across nets beyond the training set and arm.
+
+**Outputs.**
+- `data/results/periods_structure_performance_v2_r3.json` and `periods_structure_ablation_<run>_v1`
+  (15 nets);
+- figures `mixed_periods/2026-10-16_1541_structure_performance_v2_r3` (the 1516, 1521 and 1533
+  versions superseded: flawed p, labels over points) and `2026-10-16_1546_structure_ablation_v1`.
+- **Tests:** `tests/test_mixed_periods.py`, 59: clamped drives, the LSTM clamp, the exact strata
+  test, late scores. Quick suite 192 passed.

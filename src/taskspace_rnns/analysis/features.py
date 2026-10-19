@@ -16,6 +16,8 @@ A record (rollout.py) holds (n_steps, n_episodes) arrays. From it we compute, pe
     goal_ahead      place of the goal k goals ahead of the current target    (egocentric)
                     (distinct_goal_ahead: -1 where k reaches the episode's own period)
     goal_slot       place of goal j = A, B, C.. and the pointer              (absolute; a null)
+    disambiguation_steps   in loops of two periods (C4), the step whose input first shows A after
+                    the second reward: rewarded in AB, unrewarded in ABC (arrival_steps: arrivals)
 All are integer arrays with -1 where undefined.
 """
 # %%
@@ -89,6 +91,38 @@ def distinct_goal_ahead(record, k):
     ahead is the current one again (in AB, 'next+1' is 'now'), so a design for loops of two periods
     leaves that block empty rather than counting the goal twice"""
     return np.where(k < record['periods'][None, :], goal_ahead(record, k), -1)
+
+
+def arrival_steps(record, n_nodes):
+    """(n_steps, n_episodes) bool: steps whose input shows a node just arrived at (input-aligned:
+    the node was reached by the move of the step before)"""
+    place = input_place(record)
+    before = np.vstack([np.full((1, place.shape[1]), -1), place[:-1]])
+    return (place < n_nodes) & (place != before)
+
+
+def disambiguation_steps(record):
+    """
+    (n_episodes,) t*, the step whose input first shows the loop's first goal A after the second
+    reward: the net's first chance to know the loop's length (A rewarded: AB, its third reward; A
+    unrewarded: ABC), and whether that arrival was rewarded. t* = -1 where A was not reached between
+    the second and the third reward, or no step is left after it.
+    """
+    reward = record['reward'] > 0
+    n_steps, n_eps = reward.shape
+    place, here = record['place'], input_place(record)
+    t_star, rewarded = np.full(n_eps, -1), np.zeros(n_eps, dtype=bool)
+    for e in range(n_eps):
+        r = np.flatnonzero(reward[:, e])
+        if len(r) < 2:
+            continue
+        t2, t3 = r[1], r[2] if len(r) > 2 else n_steps - 1
+        A = record['goals'][e, 0]
+        hits = np.flatnonzero((place[t2 + 1:t3 + 1, e] == A) & (here[t2 + 1:t3 + 1, e] != A))
+        if len(hits) and t2 + 2 + hits[0] < n_steps:
+            t = t2 + 1 + hits[0]
+            t_star[e], rewarded[e] = t + 1, reward[t, e]
+    return t_star, rewarded
 
 
 def goal_slot(record, j):

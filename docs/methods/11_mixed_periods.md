@@ -1,10 +1,16 @@
 # 11. Two loop lengths in one network (ABC/AB)
 
-**Status:** used, stage A (shared or separate), on 15 C4 nets (2026-10-15): DAgger GRUs and LSTMs at
-57 and 112 training loops, RL GRUs and LSTMs at 112, and three observers (window GRU s2 and s3,
-stateful GRU s2) as nets that never act. Results: [`../RNN_LOG.md`](../RNN_LOG.md), 2026-10-15.
-Stages B (the whole mechanism by period), C (the step that tells AB from ABC) and D (lag code and
-untrained baseline) follow; the plan is in the session plan of 2026-10-15.
+**Status:** used on 15 C4 nets: DAgger GRUs and LSTMs at 57 and 112 training loops, RL GRUs and
+LSTMs at 112, and three observers (window GRU s2 and s3, stateful GRU s2) as nets that never act.
+- Stage A, shared or separate, 2026-10-15; readouts that need no separate planes added 2026-10-16
+  (v2).
+- Stage B, the mechanism by period, 2026-10-16.
+- Stage C, the step that tells AB from ABC, and the gating analysis (which units control the flows
+  between the planes), 2026-10-16: GRU agents in full, LSTMs and observers in part.
+- Task structure, the poster's units more or less active in one structure, with a context swap,
+  2026-10-16.
+- Results: [`../RNN_LOG.md`](../RNN_LOG.md), 2026-10-15 and 2026-10-16.
+- Stage D (lag code and untrained baseline) follows.
 
 ## In plain language
 
@@ -58,6 +64,45 @@ are, not on how many episodes.
 **Example.** A planted conveyor that shares its planes reads AB's 'now' and 'next' in ABC's
 'now' and 'next' at 1.01 and 1.09 of ABC's own, with the same map (cosine 1.00). A planted net
 with a conveyor per period reads them at 0.07 and 0.21.
+
+**The step that tells AB from ABC (stage C).** Every net tests AB first: after the second reward
+it goes back to A. In AB, A is rewarded (reward 3). In ABC it is not, and the net searches for C.
+That unrewarded arrival, t*, is where an ABC loop first shows itself. A conveyor can meet it in
+three ways:
+- **up-shift:** run AB's conveyor until t*, then move A up from 'now' to 'next' and B from 'next'
+  to 'next+1';
+- **recency:** hold A and B there already, one rank up from AB's own reading, so that only 'now'
+  has to change at t*;
+- **both:** half of each.
+
+What we look at: which goal each of ABC's rank decoders reads around t*; the step's Jacobian at
+t*; where the state sits between the two periods' post-event states; and whether removing that
+direction changes what the agent does next.
+
+**Gating units.** The reward step's shift from 'next' into 'now' is stronger at AB's rewards than
+at ABC's, and the ABC disambiguation happens without a reward. The inputs can't tell these
+conditions apart, so whatever changes the flow must sit in the state. Which units?
+- **Attribution:** how much each unit's difference between the two conditions changes the flow
+  (integrated gradients).
+- **Responses:** how much each unit's activity differs between them.
+- **Weights:** each unit's drive onto the gates of each plane's units.
+- **Clamps:** the top units set to the other condition's values in reruns, against control units.
+
+A planted cell whose shift is set by one gate unit has that unit found first. A planted cell whose
+shift is set by an input has the difference go to the input.
+
+**Units more or less active in one task structure.** The FENS poster finds about a third of mouse
+PFC and vHPC cells "tuned to task structure": more active in AB sessions, or in ABC sessions, once
+location, speed and goal progress are accounted for. The same test on the nets:
+- take each unit's activity once the period is known, from the third reward on;
+- remove what the inputs and the progress through the leg explain (and, in a stricter version, the
+  goals ahead);
+- ask whether what is left differs between AB's and ABC's held-out loops, loop by loop, as the poster
+  compares sessions.
+
+The same test runs on each net's untrained twin, driven with the same inputs. Then the units are
+clamped to the other structure's level, to see whether the net then follows the other structure's
+rule.
 
 ## Methods
 
@@ -159,6 +204,54 @@ removed), against the training mean, pooled over units, overall and by period.
   $h_{t-1}$, which ends a window that starts a step earlier.
 - **Reconstruction check:** the cell's step from these inputs and states gives the recorded $h_t$.
 
+**Readouts that need no separate planes** (v2). In the RL and observer nets ABC's ranks share
+their planes, so oblique coordinates can't be read rank by rank (cross-talk 0.81–1.92). Two readouts
+work without planes:
+- **Cross-rank decoding** (`rank_decoding`), after Xie's fig. S6C:
+  - a logistic decoder per rank is trained on one period's training loops, on that rank's steps,
+    with activity centred within the period;
+  - it is applied to every step after the first lap of each period's held-out loops;
+  - reported is P(decoded = each of that period's goals), and the non-goal rate per other node.
+  - Within a period the matrix gives each rank's accuracy and its confusion with the others. Across
+    periods it says which of the other period's goals each decoder reads out.
+- **Map similarity** (`map_similarity`): the Frobenius cosine between goal maps (2 × N each).
+  - Where a period's own ranks' maps are alike (the nets: 0.42–0.85 between neighbours) it cannot
+    separate the alignments, and it is reported with that reference.
+- **A 'both' alignment** joins the model comparison: AB's now in blocks 0 and 1, its next in blocks
+  1 and 2, with equal weights.
+
+## Stage B: the mechanism by period
+
+`run_periods.py --mechanism`. Each period's frame is fitted on the training loops, and each
+period's held-out steps are read in it.
+- **Jacobian blocks** (`kind_blocks`): the mean $\partial h_t/\partial h_{t-1}$ on up to 1,000 hold
+  and reward steps of each period, as rank blocks in each frame, with the GRU's three terms.
+  - **Gains in maze coordinates.** Each plane's two axes are its own, so the gain of a block between
+    two planes (trace/2) depends on how those axes happen to lie. Each plane's coordinates are first
+    mapped to maze coordinates by $M_k$, the least-squares map from the maze coordinates of rank
+    $k$'s goal to the oblique coordinates of its node vectors (`maze_maps`). The block becomes
+    $\tilde B_{jk} = M_j^{-1} B_{jk} M_k$ (`in_maze_frame`).
+  - A step that carries plane $k$'s map into plane $j$ unchanged then has gain 1.
+  - A plane whose map is nearly one-dimensional (the window observers' 'now', condition number
+    30–68) can't be read this way.
+- **What each plane holds** (`period_contents`): each frame plane's coordinates on a period's steps,
+  regressed on the maze coordinates of that period's goals ahead and of the place.
+- **Which plane the output reads** (`period_readout`):
+  - each frame plane in turn is set to its mean (`objective.readout_ablation`);
+  - reported are the output's KL from intact and its probability on the correct outputs;
+  - the output is the policy or DAgger's action head (shortest-path moves at nodes) or the
+    observers' next-reward head.
+- **Lesions** (`period_lesions`):
+  - each ABC plane is ablated in the state entering the $P$-th and $2P$-th reward, the ends of the
+    first and second laps, with $P$ the episode's own period;
+  - each period's held-out episodes are rerun apart, acting with 1/6 random moves, paired with an
+    intact rerun of the same seeds; 5 random planes in the top 20 principal axes are the control;
+  - reported is the change in the shortest-path rate of the next four legs, with bootstrap 95%
+    intervals.
+  - GRU agents only: an LSTM keeps its memory in $c$, which has no planes, and DAgger acts through
+    its action head.
+- **Transitions:** each period's plane coordinates at $t$ regressed on those at $t-1$.
+
 **GRU gates.** $z$ and $r$ on held-out reward and hold steps, by period:
 - for the units with a period offset, against the rest;
 - by ABC plane (`connectivity.plane_gates`).
@@ -173,6 +266,183 @@ removed), against the training mean, pooled over units, overall and by period.
 | map permutations | 1,000 |
 | decoder | logistic, $C = 1$, ≤ 20,000 training samples |
 | ridge | $\alpha = 1$ |
+
+## Stage C: the step that tells AB from ABC
+
+`run_periods.py --event`, on held-out episodes; frames and decoders from the training loops.
+- **The event** (`features.disambiguation_steps`, `periods.event_table`):
+  - t* is the step whose input first shows A, the loop's first goal, after the second reward:
+    rewarded in AB (reward 3), unrewarded in ABC;
+  - control steps are the unrewarded arrivals at other nodes between the second and third
+    rewards;
+  - reported: the fraction of episodes with the event, by period. ABC episodes in which C was found
+    before A was tested have none.
+- **Decoding around t*** (offsets −10 to +20; `event_decoding`):
+  - each period's rank decoders (logistic, trained on the training loops after the first lap, as
+    `rank_decoding`) read held-out activity centred on its period's mean: P(decoded = A, B, C);
+  - the period is read by a logistic on activity with the input-combination means removed
+    (`period_decoder`), trained on the training loops after the first lap.
+- **The period axis** (`event_axis`, `event_mixture`):
+  - on the training loops, the mean activity 1–3 steps after t* in ABC minus in AB, with the
+    input-combination means removed;
+  - held-out activity's position on it: 0 at AB's post-event mean, 1 at ABC's.
+- **Jacobians** (GRUs): the mean $\partial h_t/\partial h_{t-1}$ at t* and the 3 steps after, in ABC's
+  training-loop planes, maze coordinates; against control arrivals.
+- **Causal tests** (agents; `EventHook`, `event_causal`):
+  - from t* on (detected online), the period axis is projected out of the state, or the state's
+    position along it is mirrored about the two periods' midpoint;
+  - in paired reruns of the held-out episodes, acting with 1/6 random moves;
+  - controls, 5 of each: random axes from all directions (v1); and random axes within the top 20
+    principal axes of held-out activity, carrying the period axis's variance within a factor 1.2
+    (v2, `matched_axes`). The period axis carries 4–6% of the activity variance, as much as the
+    4th–7th principal axis. Axes from all directions carry 5–8 times less, which makes them a weak
+    control;
+  - outcomes: P(the next goal reached after A is B), P(it is C), and the steps from t* to the next
+    reward (B in AB, C in ABC).
+- **Planted references:** `synthetic.PlantedEventCell` in modes 'upshift', 'both' and 'recency'
+  (below).
+
+## Gating: which units control the flows between the planes
+
+`run_periods.py --gating`, on GRUs (agents and observers). LSTMs get their gates by plane only:
+their memory is in $c$, which has no planes.
+- **A flow** is the gain of the block from plane $k$ at $t-1$ into plane $j$ at $t$, per sample, in
+  ABC's training-loop frame and maze coordinates (`flow_gain`):
+  $g = \tfrac12 \operatorname{tr}(M_j^{-1} B_{jk} M_k)$, where $B_{jk}$ is plane $j$'s oblique
+  projector times the step's Jacobian times plane $k$'s axes.
+  - The block comes from vector–Jacobian products kept differentiable, so $g$ has an exact gradient
+    with respect to $h_{t-1}$ and to the input.
+- **Contrasts** (conditions a → b; up to 1,000 samples each; each of a's samples paired with one of
+  b's at the same input place):
+
+  | contrast | a → b | flows |
+  |---|---|---|
+  | F1 period | reward steps, AB → ABC | now ← next |
+  | F1 trigger | hold steps → reward steps, each period | now ← next |
+  | F2 event | ABC, the step after a control arrival → after t* | all six (`FLOWS`) |
+  | F2 outcome | t*, AB (rewarded) → ABC (unrewarded) | all six |
+  | F3 hold | hold steps, AB → ABC | now ← next, next ← now |
+
+- **Route 1, attribution** (`flow_attribution`): each pair's difference $g_b - g_a$ is attributed to
+  each unit of $h_{t-1}$ and each input by integrated gradients along the straight path between the
+  pair (16 points, midpoint rule). The contributions sum to the difference; the completeness error
+  (mean |sum − difference| over mean |difference|) is reported.
+- **Route 2, responses:** each unit's mean change in $h_{t-1}$ between the conditions, over its
+  bootstrap SD (200 resamples).
+- **Route 3, weights** (`gate_weights`): each unit's recurrent drive onto the update gate, reset gate
+  and candidate of each plane's units, weighted by their squared loadings, z-scored across units.
+- **Synthesis** (`gating_synthesis`), for the top $k$ units by |attribution| ($k$ = 5, 10, 20):
+  - their share among the top $k$ by each other route ($k/N$ by chance), and the rank correlation of
+    |attribution| with each route across all units;
+  - their plane loading as a percentile;
+  - with stage A's p per unit, the shares with a period offset or a change of goal tuning, against
+    all units;
+  - their update and reset gates in each condition, against all units.
+- **Clamps** (agents; `ClampHook`, `EventHook('clamp')`, `gating_clamps`): from the end of each
+  episode's first lap, in paired reruns, the top $k$ units are set to the other condition's mean:
+  - F1: in the state entering each reward step (AB's episodes get ABC's mean, ABC's AB's);
+  - F3: in the state entering each hold step, likewise;
+  - F2: at t*, to the mean after control arrivals (the flow whose change is largest).
+  - Controls:
+    - 5 sets of random units, each matched one to one to the top units in rank of activity
+      variance and plane loading (one of the 5 nearest; `matched_units`; v2);
+    - another flow's top units ('other': F3's for F1, F1's for F3 and F2; v2);
+    - the $k$ units of largest plane loading, and of largest variance (v3).
+  - Outcomes: known legs on a shortest path by period (F1, F3); the event outcomes (F2).
+- **LSTMs** (`lstm_gates`): input, forget and output gates in each contrast's two conditions,
+  averaged over each plane's units with squared-loading weights (`connectivity.plane_gates`).
+
+Versions: stage C v1, isotropic control axes; v2 adds the matched axes; v3 corrects the flip. v1
+and v2 computed $(h - o)\cdot u$ with $o$ a projection value, so they mirrored each projection about
+$o \sum_i u_i$ instead of $o$; the projections were unaffected. Gating v1, random units unmatched; v2
+matched units, 'other', per-unit gates, the synthesis and the LSTMs; v3 the loading and variance
+controls.
+
+## Task structure: units more or less active in one period
+
+`run_periods.py --structure`. This is the poster's result: a GLM of speed, acceleration, goal
+progress, location, session index and task structure, whose example cells are drawn as each
+session's residual rate, AB's sessions against ABC's.
+- **Samples:** the steps from each episode's third reward on, in legs that finish (`known_mask`).
+  - Both periods know theirs here: AB's t* is its third reward, ABC's comes before it. This is the
+    analogue of the cued mice.
+  - Stage A's samples ("after the first lap") begin AB at its second reward, while the net still
+    tests A.
+- **The GLM per unit** (`structure_design`, `structure_units`): ridge with intercept ($\alpha = 1$),
+  fitted on the training loops.
+  - Activity has each input combination's mean removed (place × previous move × previous reward):
+    the poster's location and movement.
+  - 'poster' design: + goal progress (the third of the leg).
+  - 'goals' design: + the goals ahead, each period its own blocks, centred
+    (`block_design(..., 'split')`).
+  - Task structure is a column of ones switched on in ABC's loops. Its coefficient β (ABC − AB, over
+    the unit's residual s.d.) is the effect size.
+- **The test, loop by loop** (`loop_test`), like the poster's sessions:
+  - each held-out loop's mean residual after the model without task structure;
+  - Welch's t of ABC's 22 loops against AB's 6;
+  - two-sided p against 2,000 permutations of the loops' labels (a studentized permutation test);
+  - tuned: p < 0.05; AB-preferring t < 0, ABC-preferring t > 0;
+  - also the AUC of ABC's loops against AB's, and the separation (difference of the means over the
+    pooled s.d. across loops).
+  - **Calibration:** on noise with an offset per loop, drawn alike in both periods, at the nets'
+    scale, 0.055 and 0.070 of the units are tuned (two seeds).
+  - **v1** tested the held-out R² gain against loop-label shuffles, as stage A's `period_units`. On
+    the same noise it flagged 0.062 and 0.102. On an untrained net it put no unit below p 0.2, for
+    reasons not established. Superseded.
+- **Does it last?** β and the test on legs 3–5, 6–11 and 12+.
+- **The untrained net** (`rollout.untrained_record`, `rollout.py --untrained`):
+  - each run's step-0 checkpoint is driven from zeros with the inputs its trained net saw (the window
+    observer window by window, as recorded);
+  - the gate: the trained cell driven the same way gives back the recorded h within 1e-3, checked
+    for each of the 30 recordings (15 nets, held-out and training loops).
+- **A limit of any such GLM:** a rank that only one structure holds shifts the level of the units that
+  carry it, whenever its code has a non-zero mean.
+  - That shift is the same regressor as a context offset, under either design.
+  - The planted cell without a context (below) is tuned in 70–80% of its units for this reason
+    alone.
+- **The context swap** (GRU agents; `structure_swap`, `StructureHook`): from each episode's third
+  reward on, at every step, in paired reruns of the held-out episodes with 1/6 random moves.
+  - **Units:** the k units of largest |β| (goals design; k = 5, 10, 20, and all tuned units if no
+    more than a third), clamped to the other period's mean ('swap') or to their own ('own'). The
+    means are over the training loops' steps from the third reward on.
+  - **Controls:** 5 sets of units matched in variance and plane loading, and the most plane-loaded
+    units.
+  - **Population version:** the state's projection on the sustained period axis (ABC's mean minus
+    AB's after reward 3, input means removed) mirrored about the periods' midpoint, against 5
+    variance-matched axes.
+  - **Outcomes** (`rule_rates`), after each reward at B from the fourth leg on:
+    - P(the next of the loop's other goals reached is A), which is AB's rule;
+    - the steps from B to A;
+    - known legs on a shortest path.
+    - ABC's loops in which A lies on a shortest path from B to C are left out.
+  - **Reading:** a swapped context makes ABC go to A after B sooner and AB later. Disruption
+    lengthens both.
+- **The ablation** (`structure_ablation`; `run_periods.py <run> --structure --ablation`, which reads
+  `periods_structure_<run>_v2`): the swap tests a level that is kept. Here the units' structure
+  signal is removed.
+  - **Units:** all tuned units ('tuned', by |t|, if no more than a third) and the 10 of largest |t|
+    ('top10').
+  - **Clamp value:** the pooled level, the mean of the two periods' means of each unit's activity on
+    the training loops (`pooled_levels`). For an LSTM, the unit's h and c columns both.
+  - **Windows:** every step ('episode', so t* is covered) and from the third reward on ('known').
+  - **Controls:** 5 sets of units matched in variance and plane loading, and the most plane-loaded
+    units, the same number.
+  - **Agents** (12; paired reruns, `StructureHook` as a readout hook): by period, known legs, rewards
+    per 100, the outcomes at t* (`event_outcomes`) and after B (`rule_rates`).
+  - **Observers** (3; offline): the recorded oracle walk is driven through the cell with the units
+    clamped (`clamped_states`, the window observer within each window). Its next-reward accuracy by
+    period is scored as in its training test (`watching_accuracy`). The unclamped drive must give
+    the recorded accuracy.
+- **Across nets** (`structure_performance`; `run_periods.py --structure --performance --tag v2`):
+  - per net, the fraction tuned ('goals' and 'poster' designs) and the mean |t| over all units;
+  - against each held-out test score averaged over the last quarter of the budget
+    (`evaluate.late_scores`): known legs and closure by period for agents, accuracy for observers;
+    and ABC's disambiguation on the recordings, P(C is the next goal after the failed test at A);
+  - over the 12 agents: Spearman's ρ, p against 10,000 permutations (the observed order counted), a
+    bootstrap 95% CI over nets;
+  - and an exact p over the 13,824 orders within the strata of arm and training loops (DAgger 112,
+    DAgger 57, RL 112, four nets each; `stratified_test`), which drive both sides.
+  - Outputs: r1 and r2 sampled the within-strata orders (an argument slip); r3 is exact.
 
 ## Synthetic checks
 
@@ -212,6 +482,94 @@ whole pipeline at the nets' scale, `data/results/periods_planted_<mode>_v1`, and
 - The planted references for the figures are the same cell run through the whole pipeline at the
   nets' settings: `run_periods.py --planted`.
 
+**The superposition** (`mode='both'`, 2026-10-16). ABC runs the usual conveyor. AB holds now in
+S0, (next + now)/√2 in S1 and next in S2. At an AB reward the new 'now' is extracted from S1
+($\sqrt 2\,$S1 − S0, `source='next'`) or taken from S2 (`source='next+1'`). At the nets' scale:
+- transfer: AB now in ABC now 0.99 and in next 0.68; AB next in next 0.63 and in next+1 0.93;
+- held-out R²: both 0.719, against split 0.711, top 0.707 and shared 0.701;
+- ABC's decoders on AB: now reads AB's now 1.00, next reads AB's now 0.17 and AB's next 0.17,
+  next+1 reads AB's next 1.00.
+- The two sources give the same static readouts; they differ in the Jacobian.
+
+**Reward-step Jacobians in maze coordinates**, AB's steps in ABC's frame (gains):
+
+| mode | now ← now | now ← next | now ← next+1 | next ← now |
+|---|---|---|---|---|
+| shared | +0.02 | +1.06 | +0.02 | +0.01 |
+| top | −0.04 | −0.00 | +0.68 | +0.01 |
+| both | −0.96 | +1.46 | +0.04 | −0.58 |
+| both, from next+1 | −0.04 | +0.01 | +0.67 | −0.02 |
+
+ABC's steps give now ← next +1.06 and next ← next+1 +0.64 in every mode. The test asserts these
+signs and sizes (`test_reward_jacobians_in_maze_coordinates_tell_the_dynamics_apart`), and the
+decoders and map similarity on the planted modes (34 tests in all).
+
+**Event and gate cells** (2026-10-16). `synthetic.PlantedEventCell(mode, gate, gate_input)` has
+three shared planes that run AB's conveyor until t*.
+- It is told the period only from t* (`event_context`: AB or ABC from t* on, and a switch pulse at
+  t* in ABC), as a net inferring it would know it.
+- At t*: 'upshift' moves A from 'now' to 'next' and B from 'next' to 'next+1'; 'recency' holds them
+  there already (AB's goal just reached a rank up); 'both' does half of each.
+- `gate=κ` multiplies the reward shift by $1 + \kappa g$, with $g$ a dedicated gate unit (the last)
+  holding the period's sign; `gate_input=True` takes $g$ from the input instead.
+- It is driven by the belief oracle, which tests A as the nets do. ABC episodes in which the oracle
+  found C before testing A never learn the period, so they are left out.
+
+At the nets' scale (`periods_event_planted_<mode>_v1`), ABC's episodes:
+
+| readout | upshift | both | recency |
+|---|---|---|---|
+| 'next' reads A, before / after t* | 0.00 / 1.00 | 0.18 / 1.00 | 1.00 / 1.00 |
+| 'next' reads B, before t* | 0.99 | 0.12 | 0.00 |
+| 'next+1' reads B, before / after | 0.14 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 |
+| Jacobian at t*: now ← now, next ← now, next ← next, next+1 ← next, next+1 ← next+1 | −0.02, 0.90, −0.13, 1.30, 0.16 | −0.02, 0.90, 0.04, 0.10, 0.88 | 0.00, 0.02, 0.97, −0.10, 0.88 |
+| period axis 1 step after t*, AB / ABC | 0.01 / 1.01 | 0.02 / 1.02 | 0.01 / 1.02 |
+
+'Before' is the step before t*, 'after' the step after. Control arrivals give now ← now 1.00.
+
+Gate cells (κ = 0.5, `periods_gating_planted_<mode>_v2`): F1 period's now ← next gain rises from
+0.55 at AB's rewards to 1.07 at ABC's.
+- With the gate unit, the units carry 0.514 of the 0.51 difference, all of it in the gate unit;
+  the inputs carry −0.002; completeness error 0.00.
+- With the gate input, the units carry 0.000 and the inputs 0.516.
+- The response route finds the gate unit too, but among many other units whose activity differs
+  between the periods: overlap with the attribution's top 5 is 0.2, the gate unit alone; the rank
+  correlation across units is 0.05. A low agreement between the routes is therefore expected even
+  when a gate exists. Attribution and clamps decide.
+
+Tests: the event table on oracle behaviour; t* found online by the hook; the three modes' readouts
+told apart; `flow_gain` equal to each sample's own Jacobian block, with its gradient against finite
+differences; the planted gate found by attribution (unit and input); the clamp hooks firing on
+their steps; matched units, matched axes, the LSTM gates and the synthesis (47 tests in all).
+
+**Task structure** (2026-10-16). `PlantedPeriodCell(context=c)` scales the period axis: $c = 0$
+leaves the period only in what the planes hold. Its location codes are offset from zero, so a goal is
+never coded as empty.
+- At the tests' scale, with the planes on single units (`aligned=True`):
+  - the period-axis unit (16) is ABC-preferring under both designs (β > 1 s.d., AUC > 0.95 across
+    loops, in every leg bin);
+  - without the context, its coefficient falls below a fifth of that;
+  - the ABC-only plane's units (4 and 5) are ABC-preferring in both designs: the limit above.
+- **The rotated references** (`periods_structure_planted_<mode>_v2`, the nets' scale):
+
+  | design | context (with / without) | AB-preferring | ABC-preferring |
+  |---|---|---|---|
+  | poster | 0.80 / 0.70 tuned | 0.44 / 0.37 | 0.37 / 0.33 |
+  | goals | 0.85 / 0.80 tuned | 0.47 / 0.39 | 0.38 / 0.41 |
+
+- On noise, the loop test is at 0.055–0.070 (`test_structure_test_is_calibrated_on_noise`).
+- `StructureHook` acts from the third reward on and not before. It clamps each period's values, or
+  mirrors the projection about the origin. EventHook's corrected flip does the same.
+- `rule_rates` on the belief oracle: AB's P(A next) is 1, and ABC's below 0.2.
+- `untrained_record` gives back each tiny run's recording through its trained cell (RL GRU, DAgger
+  LSTM, window GRU), and refuses inputs the net didn't see.
+- `clamped_states` with no units is `drive_cell` and `window_states`; a clamped unit holds its
+  pooled level, and a planted context unit loses its period.
+- `StructureHook` clamps an LSTM's h and c columns.
+- `stratified_test` gives p = 1 for a measure that differs only between strata, and 1/24³ for a
+  perfect order within them.
+- `late_scores` averages the last quarter's tests (59 tests in all).
+
 ## In the code
 
 | what | where |
@@ -221,12 +579,32 @@ whole pipeline at the nets' scale, `data/results/periods_planted_<mode>_v1`, and
 | goal-ahead columns without AB's duplicate | `features.distinct_goal_ahead`, `rank_subspaces.ahead_columns(record, distinct=True)` |
 | balanced and training-loop recordings | `rollout.py --balance N --split {test,train}` (`balanced_episodes`, `make_held_out_episodes(..., split)`) |
 | planted cell | `synthetic.PlantedPeriodCell`, `synthetic.period_context` |
-| runner | `run_periods.py <run_dirs> --tag v1`; `--planted shared top separate mixed` |
-| figures | `plotting.plot_periods_summary`, `plotting.plot_periods_transfer`, saved in `figures/mixed_periods/` |
+| runner | `run_periods.py <run_dirs> --tag v1`; `--planted shared top separate mixed both both_from_next+1`; `--extend v1 --tag v2` adds the plane-free readouts; `--mechanism` runs stage B, `--event` stage C, `--gating` the gating analysis (planted: `upshift both recency`, `gate_unit gate_input`); `--figure` draws a tag |
+| stage B | `periods.kind_blocks`, `maze_maps`, `in_maze_frame`, `period_contents`, `period_readout`, `period_lesions` |
+| stage C | `features.disambiguation_steps`, `arrival_steps`; `periods.event_table`, `event_decoding`, `period_decoder`, `event_axis`, `event_mixture`, `after_event`, `event_outcomes`, `EventHook`, `event_causal`, `matched_axes` |
+| gating | `periods.FLOWS`, `projector`, `flow_gain`, `pair_samples`, `flow_attribution`, `gate_weights`, `ClampHook`, `matched_units`, `gating_synthesis`, `lstm_gates`; runner `gating_analysis`, `gating_clamps` |
+| planted event and gate cells | `synthetic.PlantedEventCell`, `synthetic.event_context`; runner `event_records`, `PLANTED_EVENT` |
+| task structure | `periods.known_mask`, `structure_design`, `structure_units`, `loop_test`, `structure_trace`, `StructureHook`, `rule_rates`, `pooled_levels`, `clamped_states`, `watching_accuracy`; `synthetic.PlantedPeriodCell(context=...)`; runner `structure_analysis`, `structure_swap`, `structure_ablation`, `structure_performance`, `stratified_test`, `summarise_structure`, `summarise_structure_ablation`, `PLANTED_STRUCTURE`; `evaluate.late_scores` |
+| untrained net | `rollout.untrained_record`, `rollout.drive_states`; `rollout.py <run> --untrained [--split train]` writes `<recording>_untrained.npz` |
+| figures | `plotting.plot_periods_summary`, `plot_periods_transfer`, `plot_period_blocks`, `plot_period_lesions`, `plot_event_summary`, `plot_gating`, `plot_structure_glm`, `plot_structure_units`, `plot_structure_examples`, `plot_structure_performance`, `plot_structure_ablation`, saved in `figures/mixed_periods/` |
 | tests | `tests/test_mixed_periods.py` |
 
 ```
 python -m taskspace_rnns.rollout trained_models/<run> --n_loops 151 --balance 240 --policy slip
 python -m taskspace_rnns.rollout trained_models/<run> --n_loops 151 --balance 360 --policy slip --split train
 python -m taskspace_rnns.run_periods trained_models/<run> --tag v1
+python -m taskspace_rnns.run_periods trained_models/<run> --extend v1 --tag v2
+python -m taskspace_rnns.run_periods trained_models/<run> --mechanism --tag v2
+python -m taskspace_rnns.run_periods --figure --tag v2; python -m taskspace_rnns.run_periods --figure --mechanism --tag v2
+python -m taskspace_rnns.run_periods trained_models/<run> --event --tag v2
+python -m taskspace_rnns.run_periods --event --planted upshift both recency --tag v2
+python -m taskspace_rnns.run_periods trained_models/<run> --gating --tag v3
+python -m taskspace_rnns.run_periods --gating --planted gate_unit gate_input --tag v3
+python -m taskspace_rnns.run_periods --figure --event --tag v2; python -m taskspace_rnns.run_periods --figure --gating --tag v3
+python -m taskspace_rnns.rollout trained_models/<run> --untrained; python -m taskspace_rnns.rollout trained_models/<run> --untrained --split train
+python -m taskspace_rnns.run_periods trained_models/<run> --structure --tag v2
+python -m taskspace_rnns.run_periods --structure --planted context no_context --tag v2
+python -m taskspace_rnns.run_periods --figure --structure --tag v2
+python -m taskspace_rnns.run_periods --structure --performance --tag v2
+python -m taskspace_rnns.run_periods trained_models/<run> --structure --ablation --tag v1; python -m taskspace_rnns.run_periods --figure --structure --ablation --tag v1
 ```
