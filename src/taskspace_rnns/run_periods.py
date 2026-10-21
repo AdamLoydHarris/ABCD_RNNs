@@ -499,7 +499,8 @@ def summarise_gating(res, n_places, top=5, units_p=None):
                      'units total': round(float(units.sum()), 3), 'inputs total': round(float(inputs.sum()), 3),
                      'reward input': round(float(inputs[n_places]), 3), 'place inputs': round(float(inputs[:n_places].sum()), 3),
                      'top units': best.tolist(), 'their contributions': rnd(units[best]),
-                     'top-5 share of the units total': round(float(units[best].sum() / units.sum()), 3) if units.sum() else None}
+                     'top-5 share of |attribution|': round(float(np.abs(units[best]).sum() / np.abs(units).sum()), 3)
+                     if np.abs(units).sum() else None}         # as the figure; the signed ratio (v3 and before) was unstable
         if f'{flow}_overlap_response' in res:
             out[flow]['overlap with the top responses (k = 5, 10, 20)'] = rnd(res[f'{flow}_overlap_response'], 2)
     for key in sorted(k for k in res if k.startswith('clamp_')):
@@ -874,7 +875,7 @@ def summarise(res, a=2, b=3):
     return out
 
 
-def parse_args():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description='Shared or separate conveyors for two loop lengths')
     parser.add_argument('run_dirs', nargs='*', help='trained_models/<run id> ...')
     parser.add_argument('--planted', nargs='*', default=[], help='planted modes to run instead')
@@ -897,7 +898,10 @@ def parse_args():
     parser.add_argument('--n_shuffle', type=int, default=200)
     parser.add_argument('--n_perm', type=int, default=1000)
     parser.add_argument('--n_rot', type=int, default=200)
-    return parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.ablation and not args.structure:
+        parser.error('--ablation goes with --structure (alone it would run stage A; 2026-10-21)')
+    return args
 
 
 # %%

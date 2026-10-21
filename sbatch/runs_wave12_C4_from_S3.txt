@@ -1,0 +1,4 @@
+train_supervised --objective dagger --condition C4 --cell gru --level new --seed 2 --total_steps 4e+08 --resume --bptt 64 --init_from trained_models/dagger_S3_gru_Lnew_s2_bptt64
+train_supervised --objective dagger --condition C4 --cell gru --level new --seed 3 --total_steps 4e+08 --resume --bptt 64 --init_from trained_models/dagger_S3_gru_Lnew_s3_bptt64
+train_a2c --condition C4 --cell gru --level new --seed 2 --total_steps 4e+08 --resume --bptt 64 --init_from trained_models/rl_S3_gru_Lnew_s2_bptt64
+train_a2c --condition C4 --cell gru --level new --seed 3 --total_steps 4e+08 --resume --bptt 64 --init_from trained_models/rl_S3_gru_Lnew_s3_bptt64

@@ -45,7 +45,7 @@ See `docs/RNN_LOG.md` for dated results with their numbers. In short, as of 2026
 | `src/taskspace_rnns/tasks.py` | loops, held-out split (rotations kept together), task levels, conditions C1–C4 |
 | `src/taskspace_rnns/cells.py`, `agents.py` | the four cells behind one interface; actor-critic and supervised heads |
 | `src/taskspace_rnns/train_a2c.py` | A2C training: checkpoints, exact resume, `--n_hidden`, windowed `--bptt` |
-| `src/taskspace_rnns/train_supervised.py` | teacher-forced, passive (windowed and stateful) and DAgger arms: checkpoints, exact resume, windowed `--bptt` |
+| `src/taskspace_rnns/train_supervised.py` | teacher-forced, passive (windowed and stateful) and DAgger arms: checkpoints, exact resume, windowed `--bptt`, `--n_hidden`; both trainers take `--init_from` (a curriculum started from a finished run) |
 | `src/taskspace_rnns/evaluate.py` | held-out tests and the analysis gate |
 | `src/taskspace_rnns/rollout.py` | recording unit activity on held-out loops |
 | `src/taskspace_rnns/analysis/` | lag code, egocentric subspaces, goal-rank subspaces after Xie 2022, connectivity in the rank basis, item-27 readouts, planted synthetic codes and a planted conveyor cell |
@@ -53,6 +53,9 @@ See `docs/RNN_LOG.md` for dated results with their numbers. In short, as of 2026
 | `src/taskspace_rnns/run_connectivity.py` | the connectivity of one net in the goal-rank basis (`analysis/connectivity.py`): results and figure |
 | `src/taskspace_rnns/run_mechanism.py` | how one net's goal conveyor is read, kept, learned and needed (`analysis/now_vector.py`, `weight_change.py`, `lesions.py`): results and figure |
 | `src/taskspace_rnns/run_periods.py` | ABC/AB: one conveyor or two (`analysis/periods.py`; frames on training loops, tests on held-out loops), planted references, figures |
+| `src/taskspace_rnns/run_lag_code.py` | the population lag code of one recording against its untrained twin (`analysis/lag_code.py`: five models, lag units, disentanglement, the layout of each lag block, the belt shift, the pre-registered DSR criterion); by period for C4 |
+| `src/taskspace_rnns/run_size_trends.py` | the ABC/AB battery against hidden size: gate, transfer, model comparison, plane angles, period code, task-structure tuning, event axis, lag code, goal progress, one point per C4 agent (waves 10 and 12) |
+| `src/taskspace_rnns/run_goal_progress.py` | goal-progress cells (`analysis/goal_progress.py`: the thesis's GLM, nested models against elapsed and remaining steps, invariance, the population code, polar maps), against the untrained twin; `--periods-polar`: the same unit's AB and ABC rows for a mixed-period net |
 | `src/taskspace_rnns/v5_adapter.py` | scores RNN units with the LEC repo's V5 anchoring engine, unchanged |
 | `src/taskspace_rnns/plotting.py`, `animate.py` | training curves, training vs held-out, held-out animations |
 | `src/taskspace_rnns/make_runs.py` | the runs file for each wave; `--unfinished` lists tasks to resubmit |
@@ -64,7 +67,7 @@ See `docs/RNN_LOG.md` for dated results with their numbers. In short, as of 2026
 Outputs (`trained_models/`, `data/`, `figures/`, `sbatch/slurm_outputs/`) are not versioned. Runs
 and figures are never overwritten. Figures go in one subfolder of `figures/` per kind:
 `training_curves/`, `train_vs_heldout/`, `animations/`, `rank_subspaces/`, `supervised_curves/`,
-`connectivity/`, `mechanism/`, `period_curves/`, `pass_rates/`.
+`connectivity/`, `mechanism/`, `period_curves/`, `pass_rates/`, `mixed_periods/`, `lag_code/`, `goal_progress/`, `size_trends/`.
 
 ## Environment
 

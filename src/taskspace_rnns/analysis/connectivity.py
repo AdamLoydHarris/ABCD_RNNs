@@ -209,7 +209,8 @@ def match_layout(points, target, n_perm=2000, seed=0):
     disparity = procrustes(target, points)[2]
     rng = np.random.default_rng(seed)
     null = np.array([procrustes(target, points[rng.permutation(len(points))])[2] for _ in range(n_perm)])
-    return float(disparity), float((1 + np.sum(null <= disparity)) / (1 + n_perm))
+    # a relabelling that is a symmetry of the maze gives the same layout: a tie, whatever the rounding
+    return float(disparity), float((1 + np.sum(null <= disparity + 1e-9)) / (1 + n_perm))
 
 
 def shift_maps(B, kappa, n_perm=2000):

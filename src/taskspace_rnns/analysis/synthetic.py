@@ -14,6 +14,13 @@ random moves on held-out loops, recorded in the same format as rollout.py. Only 
     slots         where A, B, C.. are plus a pointer (absolute code)
     conveyor      where the goal k ahead is (egocentric goals), rotated
 
+Goal-progress populations (plant_progress; the gate of analysis/goal_progress.py): each unit a Gaussian
+bump at its own preferred value of
+    progress      the fraction of the leg elapsed, the same on every leg whatever its length or place
+    expected      elapsed / (elapsed + shortest steps to the goal): progress as the net could compute it
+    elapsed       steps since the reward (0-8)                     a time code, not progress
+    remaining     shortest steps to the goal (1-8)                  a distance code, not progress
+
 Two-period populations for item 27 (plant_two_period):
     separate      a lag code in units 0..n/2 for one period and n/2..n for the other
     delay_line    the same anchored units, lag in steps, in both periods
@@ -112,6 +119,33 @@ def planted_record(code, condition='C1', seed=0, **kwargs):
     record, maze = planted_behaviour(condition, seed=seed, **kwargs)
     record['h'] = plant(record, maze, code, seed=seed)
     return record, maze
+
+
+PROGRESS_KINDS = ('progress', 'expected', 'elapsed', 'remaining')
+
+
+def plant_progress(record, maze, kind, n_units=128, noise=0.3, seed=0, sigma=0.12, max_steps=8, return_centres=False):
+    """
+    Unit activity (n_steps, n_episodes, n_units) of cells tuned to one of PROGRESS_KINDS: unit u fires
+    exp(-(x - c_u)^2 / 2 sigma^2) at every step, x the variable and c_u its preferred value, drawn
+    uniformly (progress and expected in [0, 1); elapsed in 0..max_steps and remaining in 1..8, sigma in
+    steps = 8 sigma), plus Gaussian noise. The same tuning on every leg, so a progress cell's map does
+    not change with the leg's length or the goal's place. return_centres=True also returns c_u.
+    """
+    from taskspace_rnns.analysis.goal_progress import progress_variables
+    rng = np.random.default_rng(seed)
+    v = progress_variables(record, maze)
+    if kind in ('progress', 'expected'):
+        x, centres, width = v[kind], rng.random(n_units), sigma
+    elif kind == 'elapsed':
+        x, centres, width = np.minimum(v['elapsed'], max_steps), rng.integers(0, max_steps + 1, n_units), 8 * sigma
+    elif kind == 'remaining':
+        x, centres, width = np.minimum(v['remaining'], 8), rng.integers(1, 9, n_units), 8 * sigma
+    else:
+        raise ValueError(f'kind must be one of {PROGRESS_KINDS}')
+    h = np.exp(-(x[..., None] - centres) ** 2 / (2 * width ** 2))
+    h = h + noise * rng.standard_normal(h.shape)
+    return (h, centres) if return_centres else h
 
 
 def plant_two_period(record, maze, kind, n_units=128, noise=0.3, seed=0):

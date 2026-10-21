@@ -22,3 +22,9 @@ def return_paths(root=ROOT):
     for p in paths.values():
         p.mkdir(parents=True, exist_ok=True)
     return paths
+
+
+def run_dir(path, root=ROOT):
+    """A run's folder as given, or relative to the repo root (e.g. trained_models/<run id> from a runs file)"""
+    path = Path(path)
+    return path if path.exists() else root / path

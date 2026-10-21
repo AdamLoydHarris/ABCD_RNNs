@@ -69,13 +69,14 @@ def rank_geometry(record, maze, n_dims=2):
     return {'angles': angles, 'vaf': vaf, 'participation_ratio': pr}
 
 
-def belt_shift(record, maze, away=3):
+def belt_shift(record, maze, away=3, max_fit=None, seed=0):
     """
     Leave-one-loop-out decoding of the goal k ahead, in its own subspace (all location axes).
-    Decoders train on steps at least `away` steps from any reward; they are tested on held-out
-    loops both away from rewards and on the step right after a reward.
-    Returns dict k -> {'away': accuracy, 'after_reward': accuracy}.
+    Decoders train on steps at least `away` steps from any reward (at most max_fit of them, drawn at
+    random; all by default); they are tested on held-out loops both away from rewards and on the
+    step right after a reward. Returns dict k -> {'away': accuracy, 'after_reward': accuracy}.
     """
+    rng = np.random.default_rng(seed)
     mask = sample_mask(record)
     reward_in = np.vstack([np.zeros((1, mask.shape[1])), record['reward'][:-1]])   # input-aligned
     since = np.zeros(mask.shape, dtype=int)                                         # steps since reward
@@ -92,6 +93,11 @@ def belt_shift(record, maze, away=3):
         for k, v in vectors.items():
             basis = rank_bases({k: v}, n_dims=v.shape[0] - 1)[k]
             fit = train & (since >= away)
+            if max_fit is not None and fit.sum() > max_fit:              # a random subset of the fitting steps
+                keep = np.zeros(fit.sum(), dtype=bool)
+                keep[rng.permutation(fit.sum())[:max_fit]] = True
+                fit = fit.copy()
+                fit[fit] = keep
             clf = LogisticRegression(max_iter=500).fit(record['h'][fit] @ basis.T, labels[k][fit])
             for name, when in [('away', since >= away), ('after_reward', since == 0)]:
                 test = mask & (groups == g) & when

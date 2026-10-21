@@ -23,6 +23,12 @@ Write the runs file for one wave: one line per SLURM array task, "<module> <args
              all with --bptt 64 (use --seeds 2,3: 18 runs)
     wave 9   RL on C1 at level 100 with --bptt 64 x gru, lstm, leaky: the backprop-matched ABCD
              control for C4's RL runs (use --seeds 2,3: 6 runs)
+    wave 10  size on ABC/AB (2026-10-19): C4 with DAgger and RL, GRU, at 64, 256 and 512 units (128
+             is waves 7-8), 112 training loops, --bptt 64 (use --seeds 2,3: 12 runs)
+    wave 11  the ABC specialists (2026-10-19): S3, ABC alone on the 8-node maze, DAgger and RL, GRU,
+             --bptt 64; the curriculum's first stage and item 27's single-period comparison (4 runs)
+    wave 12  the curriculum (2026-10-19): C4 started from wave 11's finished nets with --init_from, as
+             the mice met AB after 60 ABC-only sessions; submit once wave 11 has finished (4 runs)
 
 Waves 2 and 4-9 carry --resume, so a timed-out task can simply be resubmitted: it continues from
 its last checkpoint, and a finished one exits. --unfinished lists the tasks still to do.
@@ -103,6 +109,22 @@ def wave_lines(wave, total_steps, seeds=range(10), activity_l2=None, conditions=
     if wave == 4:
         return [rl.format(cond, 'leaky', level, seed, total_steps) + f' --activity_l2 {activity_l2:g}'
                 for cond, level, seed in itertools.product(GRID_CONDITIONS, levels, seeds)]
+    dagger = ('train_supervised --objective dagger --condition {} --cell gru --level new --seed {} '
+              '--total_steps {:g} --resume --bptt 64')
+    if wave == 10:
+        # does a bigger net hold ABC and AB apart where 128 units share one conveyor? (2026-10-19)
+        sizes = (64, 256, 512)
+        return ([dagger.format('C4', seed, total_steps) + f' --n_hidden {h}' for h, seed in itertools.product(sizes, seeds)]
+                + [rl.format('C4', 'gru', 'new', seed, total_steps) + f' --bptt 64 --n_hidden {h}'
+                   for h, seed in itertools.product(sizes, seeds)])
+    if wave == 11:
+        return ([dagger.format('S3', seed, total_steps) for seed in seeds]
+                + [rl.format('S3', 'gru', 'new', seed, total_steps) + ' --bptt 64' for seed in seeds])
+    if wave == 12:
+        source = 'trained_models/{}_S3_gru_Lnew_s{}_bptt64'
+        return ([dagger.format('C4', seed, total_steps) + f" --init_from {source.format('dagger', seed)}" for seed in seeds]
+                + [rl.format('C4', 'gru', 'new', seed, total_steps) + f" --bptt 64 --init_from {source.format('rl', seed)}"
+                   for seed in seeds])
     raise ValueError(f'wave {wave} is not defined yet')
 
 

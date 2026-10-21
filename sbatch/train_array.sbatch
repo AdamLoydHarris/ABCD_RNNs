@@ -7,6 +7,7 @@
 #SBATCH --cpus-per-task 2
 #SBATCH --mem=4G
 #SBATCH --time 0-12:00
+#SBATCH --exclude=enc1-node3
 
 # One array task per line of a runs file: "<module> <args...>", e.g. made by make_runs.py.
 #   sbatch --array=0-7 --job-name=pilot sbatch/train_array.sbatch sbatch/runs_wave1.txt

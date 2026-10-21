@@ -29,7 +29,8 @@ full-knowledge oracle with 1/6 random moves, as in its training, and is saved as
 
 --untrained reads an existing recording and writes <recording>_untrained.npz: the same episodes
 coded by the run's untrained net, its step-0 checkpoint driven with the inputs the trained net saw
-(untrained_record). The trained cell driven the same way must give back the recorded h.
+(untrained_record). The trained cell driven the same way must give back the recorded h. A run
+started from another run's weights (--init_from) takes that run's step-0 checkpoint.
 """
 # %%
 import argparse
@@ -42,6 +43,7 @@ from taskspace_rnns.tasks import CONDITIONS, make_task_set
 from taskspace_rnns.agents import build_agent, input_size
 from taskspace_rnns.evaluate import run_episodes
 from taskspace_rnns.train_supervised import HEAD, WINDOW
+from taskspace_rnns import utils
 from taskspace_rnns.utils import return_paths
 
 POLICIES = {'slip': 1 / 6, 'clean': 0.0}
@@ -152,6 +154,13 @@ def drive_states(cell, X):
     return np.array(H), np.array(S)
 
 
+def untrained_source(run_dir):
+    """The run whose step-0 checkpoint is this run's untrained net: the run itself, or the run it started
+    from (--init_from, a curriculum), whose step-0 net is the only untrained one in the chain"""
+    _, args, _ = load_agent(run_dir)
+    return Path(run_dir) if not args.get('init_from') else utils.run_dir(args['init_from'])
+
+
 def untrained_record(run_dir, record, tol=1e-3):
     """
     The recording as the run's untrained net would code it: the inputs the trained net saw (places,
@@ -163,7 +172,8 @@ def untrained_record(run_dir, record, tol=1e-3):
     """
     from taskspace_rnns.analysis.connectivity import network_inputs
     agent, args, maze = load_agent(run_dir)
-    untrained, _, _ = load_agent(run_dir, Path(run_dir) / 'checkpoints' / 'step_00000000000.pt')
+    source = untrained_source(run_dir)                 # a curriculum run's untrained net is its source's step-0 net
+    untrained, _, _ = load_agent(source, Path(source) / 'checkpoints' / 'step_00000000000.pt')
     cond = CONDITIONS[args['condition']]
     goal_input_size = max(cond['periods']) if cond['goal_input'] else 0
     objective = args.get('objective')
@@ -219,6 +229,8 @@ if __name__ == '__main__':
     for key in ('h', 'state'):
         if key in record:
             record[key] = record[key].astype(np.float16)     # halves disk; ample precision for regressions
-    np.savez_compressed(out, **record)
+    tmp = out.with_name(out.stem + '.part.npz')                   # a killed run leaves no half-written recording
+    np.savez_compressed(tmp, **record)
+    tmp.replace(out)
     counts = ', '.join(f'P{P}: {n}' for P, n in zip(*np.unique(record['periods'], return_counts=True)))
     print(f"Saved {out}: {record['h'].shape[1]} episodes ({counts}) x {record['h'].shape[0]} steps")

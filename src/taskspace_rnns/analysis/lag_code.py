@@ -12,10 +12,26 @@ Models, all regressing unit activity H on one-hot blocks plus the current place:
     place       current place only                                       null
     slots       where goals A, B, C.. are, plus a pointer to the target   null (absolute code)
     ego         where the goal k ahead of the target is, k = 0..P-1      conveyor of goals
+                (a shorter loop's columns are empty from its own period on: features.distinct_goal_ahead)
     lag_phase   the node visited l thirds of a leg ago, l = 1..3P-1      DSR in task space
     lag_step    the node visited l steps ago, l = 1..4P                  DSR in time
 Scored by leave-one-loop-out R^2 on held-out loops. Samples: steps after the first full lap,
 in legs that finish within the episode.
+
+The DSR criterion (dsr_criterion; pre-registered in the plan of 2026-10-19, amended the same day on
+the planted codes): lag_phase beats place and slots in pooled R^2 by MARGIN ('lag_code'), and its gain over place exceeds the same
+gain in the untrained net (the step-0 checkpoint driven with the same inputs, rollout.py --untrained)
+by MARGIN ('beats_untrained'; the gain, not the raw R^2, since every model holds the place block and
+an input-driven net's activity is largely place); both together are 'dsr'. 'conveyor' is the same for
+ego. The two verdicts do not separate a buffer of lagged positions from a conveyor of goals: on the
+planted codes (2026-10-21) the pure lag code passes 'conveyor' too (ego over place +0.07, with ego's
+columns from distinct_goal_ahead) and the planted conveyor passes 'lag_code' and 'dsr' (lag_phase over
+place +0.16, over slots +0.19), since in a repeating loop the goals ahead are lagged positions read
+backwards. What tells them apart is the margin lag_phase - ego ('lag_phase_over_ego': +0.90 for the
+planted lag code, -0.48 for the planted conveyor) and the maze maps in the lag blocks beyond the goals
+(lag_geometry). lag_phase >= lag_step reads as task space rather than time. lag_geometry adds the
+layout: each block's node vectors, the first principal angles between blocks and a Procrustes map
+test of each block against the maze.
 """
 # %%
 import numpy as np
@@ -24,6 +40,8 @@ from taskspace_rnns.analysis import features as F
 
 MODELS = ('place', 'slots', 'ego', 'lag_phase', 'lag_step')
 RIDGE_ALPHA = 1.0
+MARGIN = 0.05           # pooled R^2 a lag model must gain over each null, and over the untrained net
+MAP_P = 0.0125          # Bonferroni over 4 ranks, as rank_subspaces
 
 
 def sample_mask(record):
@@ -42,7 +60,7 @@ def model_blocks(record, maze, model):
         blocks += [(F.goal_slot(record, j), n_nodes, f'slot{j}') for j in range(max_period)]
         blocks += [(record['goal_idx'], max_period, 'pointer')]
     elif model == 'ego':
-        blocks += [(F.goal_ahead(record, k), n_nodes, f'ahead{k}') for k in range(max_period)]
+        blocks += [(F.distinct_goal_ahead(record, k), n_nodes, f'ahead{k}') for k in range(max_period)]
     elif model == 'lag_phase':
         nodes = F.last_node(record, n_nodes)
         leg, phase, valid = F.leg_and_phase(record)
@@ -150,3 +168,64 @@ def lag_subspace_bases(record, maze, n_dims=2, model='lag_phase'):
             b = beta[sl] - beta[sl].mean(0)
             bases[name] = np.linalg.svd(b, full_matrices=False)[2][:n_dims]
     return bases
+
+
+# ── the layout of each block, and the criterion ──────────────────────────────
+def lag_geometry(record, maze, model='lag_phase', n_dims=2, n_perm=2000, seed=0):
+    """
+    Each block of a lag model (lag_phase, lag_step: the lags; ego: the ranks) as a layout: its node
+    vectors centred over nodes, their top n_dims axes, the first principal angle between every pair of
+    blocks (degrees) and a Procrustes test of each block's layout against the maze
+    (rank_subspaces.map_procrustes, p from node relabellings, maze symmetries counted as ties). A DSR
+    lays the maze out at every lag it holds, in planes apart from each other.
+    Returns dict: 'names', 'bases' (L, n_dims, N), 'kappa' (L, n_nodes, n_dims), 'angle' (L, L),
+    'map_disparity', 'map_p' (L,), 'scale' (L,): the size of each centred layout.
+    """
+    from taskspace_rnns.analysis import rank_subspaces as R           # local: R imports ridge_fit from here
+    mask = sample_mask(record)
+    H = record['h'][mask].astype(float)
+    X, slices = design(record, maze, model, mask)
+    beta = ridge_fit(X, H)[0]
+    # blocks with no data (a shorter loop's empty goal columns, a lag no step reaches) are left out
+    names = [k for k in slices if k not in ('place', 'pointer') and X[:, slices[k]].any()]
+    vectors = [beta[slices[k]] - beta[slices[k]].mean(0) for k in names]
+    bases = [np.linalg.svd(v, full_matrices=False)[2][:n_dims] for v in vectors]
+    kappa = np.array([v @ b.T for v, b in zip(vectors, bases)])
+    maps = [R.map_procrustes(kappa[i], maze, n_perm=n_perm, seed=seed + i) if np.ptp(kappa[i], axis=0).max() > 1e-9
+            else {'disparity': np.nan, 'p': np.nan} for i in range(len(names))]
+    angle = np.array([[R.first_angle(a, b) for b in bases] for a in bases])
+    return {'names': np.array(names), 'bases': np.array(bases), 'kappa': kappa, 'angle': angle,
+            'map_disparity': np.array([m['disparity'] for m in maps]), 'map_p': np.array([m['p'] for m in maps]),
+            'scale': np.array([np.linalg.norm(v) for v in vectors])}
+
+
+def dsr_criterion(trained, untrained=None, margin=MARGIN):
+    """
+    The pre-registered test on score_models' pooled R^2 of a trained net and, if given, of its
+    untrained twin on the same inputs. Returns the margins and the verdicts: 'lag_code' (lag_phase
+    beats place and slots by `margin`), 'conveyor' (ego does), 'beats_untrained' (lag_phase's gain
+    over place exceeds the untrained net's by `margin`; None without a twin), 'conveyor_beats_untrained'
+    (ego's gain the same), 'task_space' (lag_phase >= lag_step), and 'dsr', lag_code and beats_untrained
+    together.
+    """
+    r = {m: float(trained[m]['r2']) for m in MODELS}
+    out = {'r2': r}
+    for lag in ('lag_phase', 'ego'):
+        for null in ('place', 'slots'):
+            out[f'{lag}_over_{null}'] = r[lag] - r[null]
+    out['lag_phase_over_lag_step'] = r['lag_phase'] - r['lag_step']
+    out['lag_phase_over_ego'] = r['lag_phase'] - r['ego']                 # > 0: lagged positions beyond the goals
+    out['lag_code'] = all(out[f'lag_phase_over_{null}'] >= margin for null in ('place', 'slots'))
+    out['conveyor'] = all(out[f'ego_over_{null}'] >= margin for null in ('place', 'slots'))
+    out['task_space'] = out['lag_phase_over_lag_step'] >= 0
+    if untrained is None:
+        out['beats_untrained'] = out['conveyor_beats_untrained'] = out['dsr'] = None
+    else:
+        u = {m: float(untrained[m]['r2']) for m in MODELS}
+        out['r2_untrained'] = u
+        for lag in ('lag_phase', 'ego'):
+            out[f'{lag}_over_untrained'] = (r[lag] - r['place']) - (u[lag] - u['place'])
+        out['beats_untrained'] = out['lag_phase_over_untrained'] >= margin
+        out['conveyor_beats_untrained'] = out['ego_over_untrained'] >= margin
+        out['dsr'] = bool(out['lag_code'] and out['beats_untrained'])
+    return out

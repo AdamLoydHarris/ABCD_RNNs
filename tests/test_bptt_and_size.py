@@ -99,3 +99,29 @@ def test_c4_gate_splits_by_period():
     assert set(test['by_period']) == {'2', '3'}
     assert sum(v['n_legs'] for v in test['by_period'].values()) == test['n_legs']
     assert 'by_period' not in train(args_for('gru', 1))[1][-1]['test']
+
+
+def test_init_from_starts_from_a_finished_run(tmp_path):
+    """A curriculum run (--init_from) starts with the source run's weights exactly, names itself after
+    the source's condition, and refuses a source of another size (2026-10-19, waves 11-12)"""
+    from taskspace_rnns.train_a2c import save_checkpoint
+    from taskspace_rnns.rollout import untrained_source
+    a = parse_args(['--cell', 'gru', '--condition', 'S3', '--total_steps', '1', '--early_evals', '', '--n_eval', '4'])
+    source = tmp_path / run_id(a)
+    assert source.name == 'rl_S3_gru_Lnew_s0'
+    agent, _, _ = train(a, source)
+    save_checkpoint(agent, a, source / 'model.pt')
+    b = parse_args(['--cell', 'gru', '--condition', 'C4', '--total_steps', '0', '--early_evals', '', '--n_eval', '4',
+                    '--init_from', str(source)])
+    assert run_id(b) == 'rl_C4_gru_Lnew_s0_initS3'
+    curriculum = tmp_path / run_id(b)
+    started, history, _ = train(b, curriculum)
+    assert all(torch.equal(x, y) for x, y in zip(started.state_dict().values(), agent.state_dict().values()))
+    assert history[0]['steps'] == 0 and set(history[0]['test']['by_period']) == {'2', '3'}
+    save_checkpoint(started, b, curriculum / 'model.pt')
+    assert untrained_source(curriculum) == source and untrained_source(source) == source   # the twin is the source's step-0 net
+    c = parse_args(['--cell', 'gru', '--condition', 'C4', '--n_hidden', '64', '--total_steps', '0', '--early_evals', '',
+                    '--n_eval', '4', '--init_from', str(source)])
+    assert run_id(c) == 'rl_C4_gru_Lnew_s0_h64_initS3'
+    with pytest.raises(ValueError, match='does not fit'):
+        train(c, tmp_path / run_id(c))

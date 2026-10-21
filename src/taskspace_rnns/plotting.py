@@ -19,6 +19,9 @@ Arial 8 pt, no top/right spines, named palettes, saved without auto-cropping.
     plot_connectivity      one network's connectivity in the rank basis (run_connectivity.py)
     plot_rank_subspaces    Xie et al. 2022-style goal-rank subspaces, map fits and rank decoders
                            of one rollout, one leg window and place handling (run_rank_subspaces.py)
+    plot_lag_code, plot_goal_progress, plot_progress_polar, plot_progress_polar_periods, plot_size_trends
+                           the lag code, the goal-progress battery, the polar sheets and the size trends
+                           (run_lag_code, run_goal_progress, run_size_trends; 2026-10-19 to 10-21)
     plot_rank_maps_by_window  the rank maps of one rollout by third of the leg: place kept, its place
                            part, and the rest (place removed)
 
@@ -35,6 +38,7 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 
 from taskspace_rnns.evaluate import GATE_SHORTEST
+from taskspace_rnns.analysis.goal_progress import N_SHOW as N_SHOW_PROGRESS, PERIOD_NAMES, SIGMA_DEG
 
 ARIAL = '/ceph/behrens/max_kirkby/goal_sequencing_1/font/Arial.ttf'
 
@@ -516,19 +520,20 @@ def plot_period_curves(run_dirs, out_path=None):
     return fig
 
 
-def pass_table(run_dirs, cells=('gru', 'lstm', 'leaky')):
+def pass_table(run_dirs, cells=('gru', 'lstm', 'leaky'), n_hidden=128):
     """{(arm, condition, level, backprop, period): (passing, nets, unfinished)}: each net's period
     passes when most of its tests in the last quarter of training pass (evaluate.run_passes); a net
     with no test there yet is judged on its last test, and counted unfinished. Runs at the largest
-    step budget among them, with 128 units, of the given cells"""
+    step budget among them, of the given cells, with n_hidden units: one size at a time, so that
+    sizes are never pooled (wave 10's sizes are compared in the size_trends figure)"""
     from taskspace_rnns.evaluate import period_passes, run_passes
     from taskspace_rnns.tasks import CONDITIONS
-    args = {d: run_args(d) for d in run_dirs}
-    budget = max(a['total_steps'] for a in args.values())
+    args = {d: a for d, a in ((d, run_args(d)) for d in run_dirs) if variant(a)[0] == n_hidden and a['cell'] in cells}
+    budget = max(a['total_steps'] for a in args.values())                   # the budget of the size and cells kept
     table = {}
     for d, a in args.items():
         H, bptt = variant(a)
-        if H != 128 or a['cell'] not in cells or a['total_steps'] < budget:
+        if a['total_steps'] < budget:
             continue
         rows = load_history(d)
         periods = sorted(CONDITIONS[a['condition']]['periods'])
@@ -541,7 +546,7 @@ def pass_table(run_dirs, cells=('gru', 'lstm', 'leaky')):
     return table
 
 
-def plot_pass_rates(run_dirs, out_path=None, cells=('gru', 'lstm', 'leaky')):
+def plot_pass_rates(run_dirs, out_path=None, cells=('gru', 'lstm', 'leaky'), n_hidden=128):
     """
     How many training loops each period needs. For each arm, the share of nets whose period passes
     its own gate in most tests of the last quarter of training (pass_table), against that period's own
@@ -550,11 +555,11 @@ def plot_pass_rates(run_dirs, out_path=None, cells=('gru', 'lstm', 'leaky')):
     both task sets, the 57-loop set (squares) and the 112-loop set (circles). RL with backprop 32
     open, 64 filled. Points at one loop count are nudged apart; pale points have nets still
     training; a share is labelled passing/nets when it is between 0 and 1 or its n is not the usual
-    one. Runs at the largest step budget, 128 units, of the given cells (by default C4's).
-    Returns the figure.
+    one. Runs at the largest step budget, with n_hidden units (128 by default; other sizes are
+    left out, and said so in the title), of the given cells (by default C4's). Returns the figure.
     """
     setup_style()
-    table = pass_table(run_dirs, cells)
+    table = pass_table(run_dirs, cells, n_hidden)
     usual_n = max(set(n for _, n, _ in table.values()), key=[n for _, n, _ in table.values()].count)
     arms = [arm for arm in ARMS if any(k[0] == arm for k in table)]
     fig, axes = plt.subplots(1, len(arms), figsize=(2.4 * len(arms) + 0.6, 3.4), squeeze=False, sharey=True)
@@ -601,7 +606,7 @@ def plot_pass_rates(run_dirs, out_path=None, cells=('gru', 'lstm', 'leaky')):
     handles.append(plt.Line2D([], [], color=NEUTRAL['agent'], marker='o', ls='', alpha=0.45, label='nets still training'))
     fig.legend(handles=handles, frameon=False, loc='lower center', ncol=4)
     fig.suptitle(f"training loops each period needs: the share of nets whose period passes its own gate in most "
-                 f"tests of the last quarter of training\n{', '.join(cells)}, 128 units, at the largest budget; "
+                 f"tests of the last quarter of training\n{', '.join(cells)}, {n_hidden} units only, at the largest budget; "
                  f"{usual_n} nets per point unless labelled; nets short of the last quarter are judged on their "
                  f"last test", fontsize=8)
     fig.subplots_adjust(left=0.08, right=0.98, bottom=0.36, top=0.8, wspace=0.15)
@@ -1777,7 +1782,7 @@ def plot_gating(results, planted=None, ks=(5, 10, 20)):
     dotted: the period input does).
       a. the change in the gain       b. the units' share of it (the rest is the inputs')
       c. the top 5 units' share of the units' |attribution| (0.12 for Gaussian contributions)
-      d. the top 10 F1-period units shared with the other flows' top 10 (0.08 by chance)
+      d. the top 10 F1-period units shared with the other flows' top 10 (10/N by chance: 0.08 at 128 units)
       e. rank correlations across units of F1-period |attribution| with the other routes: |response|
          (bootstrap z of the change in the state), |drive| onto 'now''s update gate and candidate
       f. where the top 10 F1-period and F3 units sit: plane loading (percentile, 0.5 by chance), the
@@ -1827,7 +1832,8 @@ def plot_gating(results, planted=None, ks=(5, 10, 20)):
                                   if f'{f}_units' in r else np.nan for _, f in pairs])
     ax = axes[0, 3]
     net_points(ax, results, lambda run: overlap(results[run]), pairs)
-    ax.axhline(10 / 128, color=NEUTRAL['ceiling'], lw=0.5)
+    for N in sorted({r['V'].shape[-1] for r in results.values()}):       # 10 of N units shared by chance
+        ax.axhline(10 / N, color=NEUTRAL['ceiling'], lw=0.5)
     ax.set_ylim(-0.03, 1.03)
     ax.set_ylabel('shared top-10 units')
     ax.set_title('d. F1-period units in other flows', fontsize=7, loc='left')
@@ -1941,7 +1947,7 @@ STRUCTURE_COLORS = {2: '#6667AB', 3: '#FFA500'}
 UNTUNED = '#E8E6E1'
 # node identity in the GLM's schematic; GridMaze hexes
 NODE_COLORS = ['#BE3455', '#0F4C81', '#88B04B', '#FFA500', '#6667AB', '#00A6A6', '#9B1B30', '#B4B2A9']
-MOVE_COLORS = ['#E8E6E1', '#305080', '#209080', '#60B060', '#C04070']       # none, up, down, right, left
+PREV_MOVE_COLORS = ['#E8E6E1', '#305080', '#209080', '#60B060', '#C04070']  # none, up, down, right, left (the GLM schematic)
 POSTER_TUNED = (0.34, 0.37)            # the poster's PFC and vHPC cells tuned to task structure, as read
 
 
@@ -2045,7 +2051,7 @@ def plot_structure_glm(res, title):
         steps = len(cells)
         image = np.ones((len(rows), steps, 3))
         image[0] = plt.cm.viridis((cells // 10) / max(places, 1))[:, :3]
-        image[1] = [mpl.colors.to_rgb(MOVE_COLORS[m]) for m in (cells % 10) // 2]
+        image[1] = [mpl.colors.to_rgb(PREV_MOVE_COLORS[m]) for m in (cells % 10) // 2]
         image[2] = [mpl.colors.to_rgb(NEUTRAL['ceiling'] if r else 'white') for r in cells % 2]
         image[3] = [mpl.colors.to_rgb(['#E8E6E1', '#B4B2A9', '#555555'][t]) for t in res[f'trace_{name}_third']]
         for k, g in enumerate(res[f'trace_{name}_goals']):
@@ -2362,6 +2368,416 @@ def parse_args():
                              'a mixed condition (agents and observers), or pass rates against loops')
     return parser.parse_args()
 
+
+
+# ── the population lag code (run_lag_code.py) ────────────────────────────────
+def plot_lag_code(res, maze, title=''):
+    """
+    One recording and its untrained twin (analyse_pair of run_lag_code; 'untrained_*' keys absent
+    without a twin). Row 1: a. pooled leave-one-loop-out R² of the five models, trained filled and
+    untrained open, the criterion's verdict in the title; b. each unit's R² gain of lag_phase over
+    place, trained against untrained, the lag-unit threshold dashed; c. the same gain for ego against
+    lag_phase per unit; d. the lag code's disentanglement against its rotation null. Row 2: e. first
+    principal angles between the lag_phase blocks; f. −log10 p of each lag block's and each rank's
+    maze map, the threshold dashed; g. the belt shift: the goal k ahead decoded away from rewards and
+    right after one, per rank, chance dotted. Row 3: each lag_phase block's node layout, trained, with
+    its map p. Returns the figure.
+    """
+    setup_style()
+    nets = ['trained'] + ['untrained'] * ('untrained_r2_place' in res)
+    styles = {'trained': dict(color=NEUTRAL['agent']), 'untrained': dict(color='white', edgecolor=NEUTRAL['agent'])}
+    names = res['trained_geometry_lag_phase_names'].tolist()
+    L_lags = len(names)
+    fig = plt.figure(figsize=(11.0, 8.6))
+    grid = fig.add_gridspec(3, 4, height_ratios=(1, 1, 0.8), hspace=0.65, wspace=0.45,
+                            left=0.06, right=0.99, bottom=0.05, top=0.88)
+    models = ['place', 'slots', 'ego', 'lag_phase', 'lag_step']
+
+    ax = fig.add_subplot(grid[0, 0])
+    x = np.arange(len(models))
+    for i, net in enumerate(nets):
+        ax.bar(x + 0.4 * i - 0.2 * (len(nets) - 1), [res[f'{net}_r2_{m}'] for m in models], width=0.38, lw=0.8, **styles[net])
+    ax.set_xticks(x, models, rotation=45, ha='right')
+    ax.set_ylabel('pooled R², leave one loop out')
+    verdict = res.get('criterion_dsr', np.nan)
+    ax.set_title(f"a. models; DSR criterion: {'not testable' if verdict != verdict else ('pass' if verdict else 'fail')}",
+                 fontsize=7, loc='left')
+
+    ax = fig.add_subplot(grid[0, 1])
+    gain = {net: res[f'{net}_r2_units_lag_phase'] - res[f'{net}_r2_units_place'] for net in nets}
+    lo, hi = min(g.min() for g in gain.values()), max(g.max() for g in gain.values())
+    bins = np.linspace(min(lo, 0) - 0.01, hi + 0.01, 30)
+    for net in nets:
+        ax.hist(gain[net], bins=bins, histtype='step' if net == 'untrained' else 'bar', alpha=0.8,
+                color=NEUTRAL['agent'], lw=0.8, label=f"{net}: {np.mean(res[f'{net}_lag_phase_units']):.2f} lag units")
+    ax.axvline(0.02, color=NEUTRAL['reference'], lw=0.6, ls='--')
+    ax.set_xlabel('R² gain, lag_phase over place, per unit')
+    ax.set_ylabel('units')
+    ax.legend(frameon=False, fontsize=6)
+    ax.set_title('b. units with a lag code', fontsize=7, loc='left')
+
+    ax = fig.add_subplot(grid[0, 2])
+    ax.scatter(gain['trained'], res['trained_r2_units_ego'] - res['trained_r2_units_place'], s=8, color=NEUTRAL['agent'], alpha=0.7)
+    ax.axhline(0.02, color=NEUTRAL['reference'], lw=0.6, ls='--')
+    ax.axvline(0.02, color=NEUTRAL['reference'], lw=0.6, ls='--')
+    ax.set_xlabel('lag_phase gain over place')
+    ax.set_ylabel('ego gain over place')
+    ax.set_title('c. task-space lags against goal ranks, per unit', fontsize=7, loc='left')
+
+    ax = fig.add_subplot(grid[0, 3])
+    null = res['trained_rotation_null']
+    ax.hist(null, bins=30, color=NEUTRAL['maze'], label='rotations of the unit basis')
+    for net, ls in zip(nets, ('-', '--')):
+        ax.axvline(res[f'{net}_disentanglement'], color=NEUTRAL['agent'], ls=ls, lw=1.0,
+                   label=f"{net} {res[f'{net}_disentanglement']:.2f}, p {res[f'{net}_disentanglement_p']:.3f}")
+    ax.set_xlabel('share of a unit\'s lag variance in its best lag')
+    ax.set_ylabel('rotations')
+    ax.legend(frameon=False, fontsize=6)
+    ax.set_title('d. disentanglement', fontsize=7, loc='left')
+
+    ax = fig.add_subplot(grid[1, 0])
+    heatmap(ax, res['trained_geometry_lag_phase_angle'], 90, [n[3:] for n in names], 'e. first angle between lag blocks (deg)', fmt='{:.0f}')
+
+    ax = fig.add_subplot(grid[1, 1])
+    for model, marker in (('lag_phase', 'o'), ('ego', 's')):
+        for net, mfc in zip(nets, (NEUTRAL['agent'], 'white')):
+            p = res[f'{net}_geometry_{model}_map_p']
+            labels = res[f'{net}_geometry_{model}_names']
+            xs = [int(n[3:]) if n.startswith('lag') else 3 * (len(labels) - int(n[5:])) for n in labels]   # ranks at their lag
+            ax.plot(xs, -np.log10(np.maximum(p, 1e-5)), marker, color=NEUTRAL['agent'], mfc=mfc, ms=4,
+                    ls='-' if model == 'lag_phase' else '', lw=0.6, alpha=0.9 if net == 'trained' else 0.6,
+                    label=f'{model}, {net}')
+    ax.axhline(-np.log10(0.0125), color=NEUTRAL['reference'], lw=0.6, ls='--')
+    ax.set_xlabel('lag in thirds of a leg (ranks drawn at 3(P−k))')
+    ax.set_ylabel('−log10 p, map against the maze')
+    ax.legend(frameon=False, fontsize=5, ncol=2)
+    ax.set_title('f. maze maps per block', fontsize=7, loc='left')
+
+    ax = fig.add_subplot(grid[1, 2])
+    if 'trained_belt_away' in res:
+        P = len(res['trained_belt_away'])
+        x = np.arange(P)
+        for net, mfc in zip(nets, (NEUTRAL['agent'], 'white')):
+            ax.plot(x - 0.1, res[f'{net}_belt_away'], 'o', color=NEUTRAL['agent'], mfc=mfc, ms=4, label=f'{net}, away')
+            ax.plot(x + 0.1, res[f'{net}_belt_after'], 's', color='#BE3455', mfc=mfc if net == 'untrained' else '#BE3455', ms=4,
+                    label=f'{net}, after a reward')
+        ax.axhline(1 / maze['n_nodes'], color=NEUTRAL['reference'], lw=0.6, ls=':')
+        ax.set_xticks(x, RANK_NAMES[:P])
+        ax.set_ylim(0, 1.02)
+        ax.set_ylabel('decoded goal k ahead')
+        ax.legend(frameon=False, fontsize=5)
+    else:
+        ax.text(0.5, 0.5, 'belt shift not run', ha='center', va='center', transform=ax.transAxes)
+        ax.set_axis_off()
+    ax.set_title('g. belt shift', fontsize=7, loc='left')
+
+    ax = fig.add_subplot(grid[1, 3])
+    ax.set_axis_off()
+    crit = {k[len('criterion_'):]: v for k, v in res.items() if k.startswith('criterion_') and np.ndim(v) == 0}
+    lines = [f'{k}: {v:.3f}' if isinstance(v, (float, np.floating)) and not np.isnan(v) and not isinstance(v, (bool, np.bool_))
+             else f'{k}: {v}' for k, v in crit.items()]
+    ax.text(0, 1, 'h. criterion\n' + '\n'.join(lines), va='top', fontsize=6, family='monospace', transform=ax.transAxes)
+
+    maps = fig.add_gridspec(1, L_lags, left=0.06, right=0.99, bottom=0.04, top=0.24, wspace=0.15)
+    kappa, pvals = res['trained_geometry_lag_phase_kappa'], res['trained_geometry_lag_phase_map_p']
+    for i in range(L_lags):
+        ax = fig.add_subplot(maps[0, i])
+        draw_layout(ax, kappa[i], maze, NEUTRAL['agent'])
+        ax.set_title(f"lag {names[i][3:]}\np {pvals[i]:.3f}", fontsize=6)
+    fig.suptitle(f"{title}\n{res['trained_n_loops']} held-out loops, {res['trained_n_episodes']} episodes, "
+                 f"{res['trained_n_samples']} samples after lap 1; row 3: each lag_phase block's node layout (trained)",
+                 fontsize=8)
+    return fig
+
+
+# ── goal-progress cells (run_goal_progress.py) ───────────────────────────────
+def plot_goal_progress(res, maze, title=''):
+    """
+    One recording and its untrained twin (run_goal_progress.analyse_pair). a. the tuned fraction by the
+    thesis's test with 5 bins (legs of 5+ steps) and 3 bins (every leg), trained filled and untrained
+    open, the mice's mFC fraction dashed; b. the peak bins of the tuned units (5 bins); c. each unit's
+    progress coefficient against its shift null, tuned units dark; d. pooled R² of the nested models;
+    e. each unit's R² gain from retrospective progress against from online expected progress; f. each
+    unit's map agreement across leg lengths (and goal nodes, open) against each group's split-half
+    reliability; g. the progress bin decoded from the population, chance dotted, the tick with the
+    rank planes removed too, with the progress subspace's angles to the planes; h. the 5-bin maps of
+    the 12 units most tuned. Returns the figure.
+    """
+    setup_style()
+    nets = ['trained'] + ['untrained'] * ('untrained_glm5_beta' in res)
+    dark, pale = NEUTRAL['agent'], NEUTRAL['maze']
+    fig, axes = plt.subplots(2, 4, figsize=(11.0, 5.6))
+    fig.subplots_adjust(left=0.06, right=0.99, bottom=0.1, top=0.84, wspace=0.45, hspace=0.6)
+
+    ax = axes[0, 0]
+    for i, net in enumerate(nets):
+        vals = [res[f'{net}_glm5_tuned'].mean(), res[f'{net}_glm3_tuned'].mean()]
+        ax.bar(np.arange(2) + 0.4 * i - 0.2 * (len(nets) - 1), vals, width=0.38, color=dark if net == 'trained' else 'white',
+               edgecolor=dark, lw=0.8, label=net)
+    for label, value in (('mFC, El-Gaby 2024', 0.74),):
+        ax.axhline(value, color=NEUTRAL['reference'], lw=0.6, ls='--')
+        ax.text(1.45, value, label, fontsize=5, va='bottom', ha='right', color=NEUTRAL['reference'])
+    ax.set_xticks([0, 1], ['5 bins, legs 5+', '3 bins, all legs'])
+    ax.set_ylim(0, 1)
+    ax.set_ylabel('fraction of units tuned')
+    ax.legend(frameon=False, fontsize=6)
+    ax.set_title("a. goal-progress tuned (the thesis's test)", fontsize=7, loc='left')
+
+    ax = axes[0, 1]
+    tuned = res['trained_glm5_tuned']
+    counts = np.bincount(res['trained_glm5_peak_bin'][tuned], minlength=5)
+    ax.bar(np.arange(5), counts, color=dark)
+    ax.set_xticks(np.arange(5), ['0-.2', '.2-.4', '.4-.6', '.6-.8', '.8-1'])
+    ax.set_xlabel('peak progress bin')
+    ax.set_ylabel(f'tuned units (n = {tuned.sum()})')
+    ax.set_title('b. where the tuned units peak', fontsize=7, loc='left')
+
+    ax = axes[0, 2]
+    tstat, null = res['trained_glm5_t'], res['trained_glm5_shift_95']           # the test is t against the null's 95th pct
+    ax.scatter(null[~tuned], tstat[~tuned], s=8, color=pale, label='not tuned')
+    ax.scatter(null[tuned], tstat[tuned], s=8, color=dark, label='tuned')
+    lim = [min(np.nanmin(null), np.nanmin(tstat)), max(np.nanmax(null), np.nanmax(tstat))]
+    ax.plot(lim, lim, color=NEUTRAL['reference'], lw=0.6, ls='--')
+    ax.set_xlabel('95th percentile of t, bins permuted within legs')
+    ax.set_ylabel('progress t statistic (mean over folds)')
+    ax.legend(frameon=False, fontsize=6)
+    ax.set_title('c. the GLM term against its null\n(tuned: t above, map consistent, effect ≥ 0.25 s.d.)', fontsize=6.5, loc='left')
+
+    ax = axes[0, 3]
+    models = ['place', 'elapsed', 'remaining', 'base', 'progress', 'expected', 'elapsed x remaining']
+    labels = ['place + move', '+elapsed', '+remaining', '+both (base)', 'base + realised fraction', 'base + online fraction', 'base + elapsed×remaining']
+    for i, net in enumerate(nets):
+        ax.bar(np.arange(len(models)) + 0.4 * i - 0.2 * (len(nets) - 1), [res.get(f'{net}_nested_pooled_{m}', np.nan) for m in models],
+               width=0.38, color=dark if net == 'trained' else 'white', edgecolor=dark, lw=0.8)
+    ax.set_xticks(np.arange(len(models)), labels, rotation=35, ha='right', fontsize=5.5)
+    ax.set_ylabel('pooled R², leave one loop out')
+    ax.set_title('d. nested models: components, then the fraction', fontsize=7, loc='left')
+
+    ax = axes[1, 0]
+    gp = res['trained_nested_r2_progress'] - res['trained_nested_r2_base']
+    ge = res['trained_nested_r2_expected'] - res['trained_nested_r2_base']
+    ax.scatter(gp, ge, s=8, color=dark, alpha=0.7)
+    lim = [min(gp.min(), ge.min(), 0), max(gp.max(), ge.max(), 0.05)]
+    ax.plot(lim, lim, color=NEUTRAL['reference'], lw=0.6, ls='--')
+    ax.set_xlabel('gain from the realised fraction, beyond both components')
+    ax.set_ylabel('gain from the online fraction, beyond both')
+    ax.set_title('e. which fraction each unit follows', fontsize=7, loc='left')
+
+    ax = axes[1, 1]
+    for name, mfc in (('length', dark), ('goal', 'white')):
+        rr, cc = res[f'trained_invariance_{name}_r'], res[f'trained_invariance_{name}_ceiling']
+        inv = res[f'trained_invariance_{name}_invariant']
+        ax.scatter(cc, rr, s=8, color=dark, facecolors=mfc, lw=0.6, label=f'across {name}: {np.nanmean(inv):.2f} invariant')
+    ax.plot([-1, 1], [-1, 1], color=NEUTRAL['reference'], lw=0.6, ls='--')
+    ax.set_xlabel("each group's split-half reliability (ceiling)")
+    ax.set_ylabel('map agreement between groups (r)')
+    ax.legend(frameon=False, fontsize=6)
+    ax.set_title('f. invariance of the map', fontsize=7, loc='left')
+
+    ax = axes[1, 2]
+    for i, net in enumerate(nets):
+        ax.bar(i, res[f'{net}_population_accuracy'], color=dark if net == 'trained' else 'white', edgecolor=dark, lw=0.8)
+    ax.axhline(res['trained_population_chance'], color=NEUTRAL['reference'], lw=0.6, ls=':')
+    ax.set_xticks(range(len(nets)), nets)
+    ax.set_ylim(0, 1)
+    ax.set_ylabel('progress bin decoded, place out')
+    if 'trained_population_angles_to_planes' in res:
+        angles = ', '.join(f'{a:.0f}°' for a in res['trained_population_angles_to_planes'])
+        ax.plot(0, res['trained_population_accuracy_no_planes'], '_', color=dark, ms=12, mew=1.2)
+        ax.text(0.02, 0.95, f'angles to the rank planes: {angles}\ntick: the planes removed too', transform=ax.transAxes, fontsize=5, va='top')
+    ax.set_title('g. the population code', fontsize=7, loc='left')
+
+    ax = axes[1, 3]
+    order = np.argsort(-np.nan_to_num(res['trained_glm5_effect'] * tuned, nan=-np.inf))[:min(N_SHOW_PROGRESS, int(tuned.sum()))]
+    cmap = plt.get_cmap('viridis')
+    for j, u in enumerate(order):
+        m = res['trained_glm5_map'][:, u]
+        ax.plot(np.arange(5), m - np.nanmin(m), color=cmap(j / max(len(order) - 1, 1)), lw=0.8)
+    ax.set_xticks(np.arange(5), ['0-.2', '.2-.4', '.4-.6', '.6-.8', '.8-1'])
+    ax.set_xlabel('progress bin')
+    ax.set_ylabel('mean activity above the unit\'s minimum')
+    ax.set_title(f'h. the {len(order)} tuned units of largest effect', fontsize=7, loc='left')
+
+    fig.suptitle(f"{title}\n{res['trained_glm5_n_loops']} held-out loops, {res['trained_glm5_n_samples']} samples on legs of 5+ steps "
+                 f"after lap 1 (5 bins); {res['trained_glm3_n_samples']} on all legs (3 bins); untrained: the step-0 net on the same inputs",
+                 fontsize=8)
+    return fig
+
+
+
+
+def polar_panel(ax, raw, smooth, period, top):
+    """One polar panel of the goal-progress sheets: the raw trace thin, the smoothed thick, dotted
+    spokes at the rewards, zero at north and clockwise, no ticks, the radial axis to 1.05 top"""
+    theta = np.deg2rad(np.arange(len(raw)) + 0.5)
+    ax.plot(theta, raw, color=NEUTRAL['maze'], lw=0.4)                    # a bin the loop never visits stays a gap
+    ax.plot(theta, smooth, color=NEUTRAL['agent'], lw=0.9)
+    for k in range(period):
+        ax.plot([np.deg2rad(k * 360 / period)] * 2, [0, top], color=NEUTRAL['reference'], lw=0.5, ls=':')
+    ax.set_theta_zero_location('N')
+    ax.set_theta_direction(-1)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.set_ylim(0, top * 1.05)
+
+
+def plot_progress_polar(res, period, title='', n_loops=8):
+    """
+    The thesis's polar plots (fig. 4.2) for the units run_goal_progress kept: the 12 most tuned, then
+    12 at random; one row per unit, one polar panel per held-out loop (the first n_loops) and the mean
+    over loops, raw thin and smoothed thick; the angle runs through the loop's states, 360/P degrees
+    each, spokes at the rewards. Returns the figure.
+    """
+    setup_style()
+    units, raw, smooth = res['trained_polar_units'], res['trained_polar_raw_shown'], res['trained_polar_smooth_shown']
+    loops = res['trained_polar_loops'][:n_loops]
+    n_units, n_cols = len(units), len(loops) + 1
+    n_top = int(res.get('trained_polar_n_top', N_SHOW_PROGRESS))             # the tuned rows; the rest random
+    fig, axes = plt.subplots(n_units, n_cols, figsize=(0.95 * n_cols + 1.2, 0.95 * n_units + 1.0),
+                             subplot_kw={'projection': 'polar'}, squeeze=False)
+    fig.subplots_adjust(left=0.06, right=0.94, bottom=0.02, top=0.9, wspace=0.3, hspace=0.5)
+    for i in range(n_units):
+        rows = list(raw[:len(loops), :, i]) + [np.nanmean(raw[:, :, i], axis=0)]
+        smooths = list(smooth[:len(loops), :, i]) + [np.nanmean(smooth[:, :, i], axis=0)]
+        floor = np.nanmin([np.nanmin(s) for s in smooths] + [np.nanmin(r) for r in rows])      # tanh units go negative:
+        rows, smooths = [r - floor for r in rows], [s - floor for s in smooths]                 # the radius is activity above the unit's minimum
+        top = np.nanmax([np.nanmax(s) for s in smooths] + [1e-6])
+        for j, (r, s) in enumerate(zip(rows, smooths)):
+            polar_panel(axes[i, j], r, s, period, top)
+            if i == 0:
+                axes[i, j].set_title('mean' if j == len(loops) else str(loops[j]), fontsize=6, pad=2)
+        axes[i, 0].text(-0.6, 0.5, f"unit {units[i]}\n{'tuned' if i < n_top else 'random'}", transform=axes[i, 0].transAxes,
+                        fontsize=5, ha='right', va='center')
+        axes[i, -1].text(1.04, 0.95, f'max {floor + top:.2f}\n(smoothed)\nmin {floor:.2f}', transform=axes[i, -1].transAxes,   # the thesis prints
+                         fontsize=4.5, ha='left', va='top')                                                                       # the maximum rate
+    fig.suptitle(f'{title}\nmean activity per 1° of task angle, each state stretched to {360 // period}° so a step owns its share of the state; '
+                 f'the episodes of a loop aligned by goal identity (smallest place first);\n'
+                 f'one panel per held-out loop and the mean over loops; spokes at the rewards; grey raw, black smoothed (σ {SIGMA_DEG}°);\n'
+                 f'radius = activity above the unit\'s minimum over the row (raw peaks above the smoothed maximum are clipped), '
+                 f'the row\'s min and smoothed max at the right; the {n_top} tuned units of largest effect, then {n_units - n_top} at random', fontsize=7)
+    return fig
+
+
+def plot_progress_polar_periods(maps, units, labels, title='', selection='', n_loops=8):
+    """
+    The same unit in each task of a mixed-period net (run_goal_progress --periods-polar): one row per
+    task for every unit, AB above ABC, each row the panels of plot_progress_polar for the first n_loops
+    held-out loops of that task and the mean over its loops. maps[P] holds 'raw' and 'smooth'
+    (loops, 360, n_units) and 'loops' from goal_progress.polar_maps on that period's episodes;
+    labels[P][i] is the unit's line for that task. The floor and the radial top are shared by a unit's
+    rows, so its tasks are on one scale; its min and max are printed once. Returns the figure.
+    """
+    setup_style()
+    periods = sorted(maps)
+    names = {P: PERIOD_NAMES.get(P, f'{P} goals') for P in periods}
+    n_units, n_per = len(units), len(periods)
+    shown = {P: min(len(maps[P]['loops']), n_loops) for P in periods}
+    n_cols = max(shown.values()) + 1
+    fig, axes = plt.subplots(n_units * n_per, n_cols, figsize=(0.95 * n_cols + 1.4, 0.95 * n_units * n_per + 1.1),
+                             subplot_kw={'projection': 'polar'}, squeeze=False)
+    fig.subplots_adjust(left=0.08, right=0.94, bottom=0.02, top=0.92, wspace=0.3, hspace=0.5)
+    for i in range(n_units):
+        rows, smooths = {}, {}
+        for P in periods:
+            raw, smooth = maps[P]['raw'][:, :, i], maps[P]['smooth'][:, :, i]
+            rows[P] = list(raw[:shown[P]]) + [np.nanmean(raw, axis=0)]
+            smooths[P] = list(smooth[:shown[P]]) + [np.nanmean(smooth, axis=0)]
+        floor = np.nanmin([np.nanmin(x) for P in periods for x in rows[P] + smooths[P]])
+        top = np.nanmax([np.nanmax(s) - floor for P in periods for s in smooths[P]] + [1e-6])
+        for k, P in enumerate(periods):
+            row = i * n_per + k
+            for j in range(n_cols):
+                ax = axes[row, j]
+                if j > shown[P]:
+                    ax.set_axis_off()                                     # a task with fewer loops leaves panels empty
+                    continue
+                polar_panel(ax, rows[P][j] - floor, smooths[P][j] - floor, P, top)
+                if i == 0:
+                    ax.set_title('mean' if j == shown[P] else str(maps[P]['loops'][j]), fontsize=6, pad=2)
+            axes[row, 0].text(-0.6, 0.5, f'unit {units[i]} · {names[P]}\n{labels[P][i]}', transform=axes[row, 0].transAxes,
+                              fontsize=5, ha='right', va='center')
+        last = axes[i * n_per + n_per - 1, shown[periods[-1]]]
+        last.text(1.04, 0.95, f'max {floor + top:.2f}\n(smoothed)\nmin {floor:.2f}', transform=last.transAxes, fontsize=4.5, ha='left', va='top')
+    order = ' above '.join(names[P] for P in periods)
+    degrees = ', '.join(f'{360 // P}° in {names[P]}' for P in periods)
+    fig.suptitle(f'{title}\nthe same unit in each task, one row per task ({order}); each state stretched to 360/P° ({degrees}) so a step owns its share; '
+                 f'the episodes of a loop aligned by goal identity;\n'
+                 f'one panel per held-out loop (the first {n_loops}) and the mean over that task\'s loops; spokes at the rewards; grey raw, black smoothed (σ {SIGMA_DEG}°);\n'
+                 f'radius = activity above the unit\'s minimum over its rows (raw peaks above the smoothed maximum are clipped), min and smoothed max at the right; {selection}', fontsize=7)
+    return fig
+
+
+# ── the ABC/AB battery against hidden size (run_size_trends.py) ──────────────
+SIZE_PANELS = [
+    ('known_AB', "AB known legs on a shortest path\n(last quarter; filled: passes)", (0, 1), 0.8),
+    ('known_ABC', "ABC known legs on a shortest path\n(last quarter; filled: passes)", (0, 1), 0.8),
+    ('transfer_now', "AB's 'now' in ABC's 'now' plane\n(over ABC's own; shared 1, separate 0)", None, 1.0),
+    ('split_minus_top', "R² split minus top alignment\n(> 0: a conveyor per period)", None, 0.0),
+    ('angle_now', "angle between AB's and ABC's\n'now' planes (degrees)", (0, 90), None),
+    ('period_accuracy', 'period decoded after lap 1', (0.4, 1), 0.5),
+    ('period_after_10', 'P(ABC) decoded 10 steps after t*,\nABC episodes', (0, 1), 0.5),
+    ('tuned_goals', 'task-structure-tuned units,\ngoals design (open: untrained)', (0, 0.5), 0.33),
+    ('tuned_poster', "task-structure-tuned units,\nthe poster's design (mice ~1/3)", (0, 0.5), 0.33),
+    ('event_steps_ratio', 'steps to C with the event axis\nprojected out, over intact', None, 1.0),
+    ('lag_excess', "lag code: lag_phase gain over place\nminus the untrained twin's (DSR needs 0.05)", None, 0.05),
+    ('ego_excess', "conveyor: ego gain over place\nminus the untrained twin's", None, 0.05),
+    ('disentanglement', 'lag code in single units\n(grey tick: rotation null 95th pct)', (0.2, 1), None),
+    ('progress_tuned', 'goal-progress tuned units, 5 bins\n(open: untrained; mice 0.74)', (0, 1), 0.74),
+]
+SIZE_ARM_COLORS = {'dagger': '#0F4C81', 'rl': '#BE3455'}
+
+
+def plot_size_trends(rows, title='ABC/AB nets against hidden size'):
+    """
+    One panel per measure of SIZE_PANELS against the hidden size on a log axis: each C4 agent a point,
+    DAgger blue and RL red, GRU filled and LSTM or leaky open (in the two performance panels open means
+    the net fails the gate), seed 2 a circle and seed 3 a square, the curriculum nets (from an ABC-only
+    net) triangles; the 57-loop nets and the nets still training pale; reference lines dashed. Points at
+    one size are spread sideways in a fixed order. Returns the figure.
+    """
+    setup_style()
+    sizes = sorted({r['H'] for r in rows})
+    slots = sorted({(r['arm'], r['cell'], r['seed'], r['curriculum']) for r in rows})        # a fixed sideways offset per kind of net
+    fig, axes = plt.subplots(2, 7, figsize=(15.5, 5.8))
+    fig.subplots_adjust(left=0.04, right=0.99, bottom=0.12, top=0.82, wspace=0.45, hspace=0.75)
+    for ax, (key, label, ylim, ref) in zip(axes.ravel(), SIZE_PANELS):
+        for r in rows:
+            v = r.get(key, np.nan)
+            if v is None or (isinstance(v, float) and np.isnan(v)):
+                continue
+            x = r['H'] * (1 + 0.08 * (slots.index((r['arm'], r['cell'], r['seed'], r['curriculum'])) % 7 - 3) / 7)
+            marker = '^' if r['curriculum'] else ('o' if r['seed'] == 2 else 's')
+            color = SIZE_ARM_COLORS.get(r['arm'], NEUTRAL['agent'])
+            filled = (r['cell'] == 'gru')
+            if key in ('known_AB', 'known_ABC'):
+                filled = bool(r.get('pass_AB' if key == 'known_AB' else 'pass_ABC'))
+            pale = r['level'] != 'new' or not r.get('finished', True)          # the 57-loop nets (level 35) and unfinished nets pale
+            ax.plot(x, v, marker, color=color, mfc=color if filled else 'white', ms=5, lw=0.6, alpha=0.45 if pale else 0.9)
+            untrained = r.get(f'{key}_untrained')
+            if key in ('tuned_goals', 'progress_tuned') and untrained is not None and not np.isnan(untrained):
+                ax.plot(x, untrained, marker, color=color, mfc='white', ms=3, alpha=0.6)
+            if key == 'disentanglement' and r.get('disentanglement_null95') is not None and not np.isnan(r.get('disentanglement_null95', np.nan)):
+                ax.plot(x, r['disentanglement_null95'], '_', color=NEUTRAL['reference'], ms=7, mew=0.8)
+        if ref is not None:
+            ax.axhline(ref, color=NEUTRAL['reference'], lw=0.6, ls='--')
+        ax.set_xscale('log', base=2)
+        ax.set_xticks(sizes, [str(s) for s in sizes])
+        ax.set_xlim(min(sizes) / 1.5, max(sizes) * 1.5)
+        if ylim:
+            ax.set_ylim(*ylim)
+        ax.set_title(label, fontsize=6.5, loc='left')
+        ax.set_xlabel('units')
+    handles = [plt.Line2D([], [], color=c, marker='o', ls='', label=ARM) for ARM, c in (('DAgger', SIZE_ARM_COLORS['dagger']), ('RL', SIZE_ARM_COLORS['rl']))]
+    handles += [plt.Line2D([], [], color=NEUTRAL['agent'], marker=m, mfc=mfc, ls='', label=l)
+                for m, mfc, l in (('o', NEUTRAL['agent'], 'GRU, seed 2'), ('s', NEUTRAL['agent'], 'GRU, seed 3'),
+                                  ('o', 'white', 'LSTM or leaky (in a and b, open = fails the gate)'),
+                                  ('^', NEUTRAL['agent'], 'curriculum: from an ABC-only net'))]
+    handles.append(plt.Line2D([], [], color=NEUTRAL['agent'], marker='o', ls='', alpha=0.45, label='pale: 57 training loops (22 AB + 35 ABC; others 112), or still training'))
+    fig.legend(handles=handles, frameon=False, loc='lower center', ncol=6, fontsize=7)
+    n = {H: (sum(r['H'] == H and r.get('finished', True) for r in rows), sum(r['H'] == H for r in rows)) for H in sizes}
+    fig.suptitle(f"{title}: {', '.join(f'{H} units: {done} of {k} nets finished' for H, (done, k) in n.items())}; C4, 6 + 22 held-out loops; "
+                 f"every measure from its stage's saved results (blank where a stage has not run)", fontsize=8)
+    return fig
 
 # %%
 if __name__ == '__main__':

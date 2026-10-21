@@ -1,0 +1,12 @@
+train_supervised --objective dagger --condition C4 --cell gru --level new --seed 2 --total_steps 4e+08 --resume --bptt 64 --n_hidden 64
+train_supervised --objective dagger --condition C4 --cell gru --level new --seed 3 --total_steps 4e+08 --resume --bptt 64 --n_hidden 64
+train_supervised --objective dagger --condition C4 --cell gru --level new --seed 2 --total_steps 4e+08 --resume --bptt 64 --n_hidden 256
+train_supervised --objective dagger --condition C4 --cell gru --level new --seed 3 --total_steps 4e+08 --resume --bptt 64 --n_hidden 256
+train_supervised --objective dagger --condition C4 --cell gru --level new --seed 2 --total_steps 4e+08 --resume --bptt 64 --n_hidden 512
+train_supervised --objective dagger --condition C4 --cell gru --level new --seed 3 --total_steps 4e+08 --resume --bptt 64 --n_hidden 512
+train_a2c --condition C4 --cell gru --level new --seed 2 --total_steps 4e+08 --resume --bptt 64 --n_hidden 64
+train_a2c --condition C4 --cell gru --level new --seed 3 --total_steps 4e+08 --resume --bptt 64 --n_hidden 64
+train_a2c --condition C4 --cell gru --level new --seed 2 --total_steps 4e+08 --resume --bptt 64 --n_hidden 256
+train_a2c --condition C4 --cell gru --level new --seed 3 --total_steps 4e+08 --resume --bptt 64 --n_hidden 256
+train_a2c --condition C4 --cell gru --level new --seed 2 --total_steps 4e+08 --resume --bptt 64 --n_hidden 512
+train_a2c --condition C4 --cell gru --level new --seed 3 --total_steps 4e+08 --resume --bptt 64 --n_hidden 512

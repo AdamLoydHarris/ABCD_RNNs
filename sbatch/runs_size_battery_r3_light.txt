@@ -1,0 +1,12 @@
+run_periods trained_models/dagger_C4_gru_Lnew_s2_h512_bptt64 --tag v2
+run_periods trained_models/dagger_C4_gru_Lnew_s2_h512_bptt64 --mechanism --tag v2
+run_periods trained_models/dagger_C4_gru_Lnew_s2_h512_bptt64 --gating --tag v3
+run_lag_code data/rollouts/dagger_C4_gru_Lnew_s2_h512_bptt64_slip.npz --tag v1
+run_lag_code data/rollouts/dagger_C4_gru_Lnew_s2_h512_bptt64_slip_train.npz --tag v1
+run_goal_progress data/rollouts/dagger_C4_gru_Lnew_s2_h512_bptt64_slip.npz --tag v3
+run_periods trained_models/dagger_C4_gru_Lnew_s3_h512_bptt64 --tag v2
+run_periods trained_models/dagger_C4_gru_Lnew_s3_h512_bptt64 --mechanism --tag v2
+run_periods trained_models/dagger_C4_gru_Lnew_s3_h512_bptt64 --gating --tag v3
+run_lag_code data/rollouts/dagger_C4_gru_Lnew_s3_h512_bptt64_slip.npz --tag v1
+run_lag_code data/rollouts/dagger_C4_gru_Lnew_s3_h512_bptt64_slip_train.npz --tag v1
+run_goal_progress data/rollouts/dagger_C4_gru_Lnew_s3_h512_bptt64_slip.npz --tag v3

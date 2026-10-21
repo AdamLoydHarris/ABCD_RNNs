@@ -2377,3 +2377,839 @@ the observed order, and the within-strata test sampled rather than exact):
   versions superseded: flawed p, labels over points) and `2026-10-16_1546_structure_ablation_v1`.
 - **Tests:** `tests/test_mixed_periods.py`, 59: clamped drives, the LSTM clamp, the exact strata
   test, late scores. Quick suite 192 passed.
+
+## 2026-10-19 — review at `30048d5`; size and curriculum trainers; waves 10–11 submitted; lag-code and goal-progress runners built
+
+**Request** (user): review the code, the progress and the interpretations before two extensions,
+network size on ABC/AB and goal-progress cells, in a form that can be rerun with another model.
+Plan: `~/.claude/plans/i-e-been-running-a-lazy-bengio.md`. Decisions (widget): a fixed rubric and one
+answer file per model; a full line-by-line code read; the lag code before the extensions; the
+2026-10-16 work committed first; size 64/256/512 for GRU, DAgger and RL, seeds 2 and 3, plus an
+ABC-only→ABC/AB curriculum; the goal-progress battery with the thesis's polar plots; 'now' read as the
+DSR's output transformed for the policy, next..next+2 as strict duplicates.
+
+**Commit.** `30048d5`: the 2026-10-16 work (stages B, C, gating, task structure, untrained recordings).
+
+**Review** (`docs/REVIEW_RUBRIC_2026-10-19.md`, `docs/REVIEW_2026-10-19_fable.md`): every claim of
+the handoff graded; the whole package read, 7,000 + 4,500 + 2,500 lines, the figure and runner
+modules by two sub-readers with every finding re-read at its line; the quick suite 192 passed in
+14 min 26 s on the committed tree; five headline numbers reproduced through the real code path, all
+matching the log (AB/ABC pass shares 0.714/1.00; rank angles 73.5–84.0°; next→now 1.13; the 'next'
+lesion −0.23; the transfer 0.778; the untrained tuned fraction 0.00). Two bugs, neither in a reported
+number: `plotting.MOVE_COLORS` assigned twice, so a regenerated §8.9 figure would be recoloured
+(renamed `PREV_MOVE_COLORS`); `connectivity.match_layout` without the tie tolerance of
+`map_procrustes` (added). `summarise_gating`'s 'top-5 share' was a signed ratio; it now reports the
+|attribution| share the log and figure use. The substantive findings: the paired-rerun compositions
+of stages B, C, gating and task structure have no planted-agent gate; 22 of 25 figure functions are
+untested; cross-stage reads in `run_periods.py` hard-code tags; the lag code, belt shift, item-27
+readouts, V5 and the teacher arm were built and never run.
+
+**Trainers.** `train_supervised.py` takes `--n_hidden` (run id `_h<H>` when not 128); both trainers
+take `--init_from <run>` (run id `_init<condition>`), a curriculum started from a finished run's
+weights with a fresh optimiser; `rollout.py --untrained` follows `init_from` to the source's step-0
+net. `make_runs.py` waves 10 (12 size runs), 11 (4 S3 specialists) and 12 (4 C4 runs from S3).
+Equivalence: the patched trainer reproduces `dagger_C4_gru_Lnew_s2_bptt64`'s 102,400-step checkpoint
+exactly (max |diff| 0.0; identical scores). Tests: `test_bptt_and_size.py`, `test_supervised.py`.
+`pass_table`/`plot_pass_rates` take `n_hidden` explicitly; the gating figure's chance line is 10/N.
+
+**Throughput.** Microbenchmark of the cell alone, 2 threads, batch 32: GRU 128 34k env steps/s, 256
+26k (0.77×), 512 11.6k (0.34×). The real DAgger loop at 2e6 steps: 128 units 264 s, 64 units 241 s
+(one evaluation of 8 episodes included; node shared with the test suite): the loop is teacher-bound
+at about 8k steps/s, so the larger nets cost less than the cell's own slowdown.
+
+**Submitted** 11:38: wave 10, job 3780150, 12 tasks; wave 11, job 3780151, 4 tasks; all started at
+once. Wave 12 follows wave 11.
+
+**Built.** `run_lag_code.py` (`lag_code.lag_geometry`, `dsr_criterion` with MARGIN 0.05 and MAP_P
+0.0125; the 'ego' model uses `distinct_goal_ahead`; `belt_shift` gained `max_fit`), with the figure
+`plot_lag_code` and three tests; `analysis/goal_progress.py` (`progress_variables`, `progress_glm`,
+`nested_models`, `invariance`, `population_code`, `polar_maps`), `synthetic.plant_progress`,
+`run_goal_progress.py`, `plot_goal_progress`, `plot_progress_polar` and `tests/test_goal_progress.py`.
+Recordings for step 3 running: the six replication nets' slip recordings and every C1/C2
+recording's untrained twin.
+
+**Gates measured, criteria amended** (2026-10-19, 12:30). The lag-code criterion as pre-registered
+required both lag_phase and ego to beat place and slots; on the planted codes of 2026-09-29 a pure
+lag code has ego −0.01 against place −0.05, so it would have failed its own test. Amended: 'lag_code'
+is lag_phase alone against place and slots by 0.05, 'conveyor' is the same for ego, 'dsr' is
+lag_code and the untrained margin on lag_phase; the planted conveyor passes both, the planted lag
+code only the first. The planted spatial conveyor's rank planes, orthogonal by construction, come out
+56–67° apart from the raw-activity regression (the rank-subspace method with place removed gave
+70–89°): the geometry test's bound is 45°. Empty blocks (a shorter loop's goal columns) are skipped.
+The goal-progress GLM with elapsed and remaining steps as one-hots could not see a planted progress
+cell (0.03 tuned): on shortest-path legs the two one-hots fix the bin. The thesis's time and distance
+terms are linear; the GLM now uses linear elapsed and remaining, and the nested models keep the
+one-hots and the elapsed × remaining interaction as the sharp test. The population decoder caps its
+folds at the number of loops.
+The GLM's statistic is the progress coefficient's t value, mean over folds, not the coefficient:
+under the within-leg permutation null the map predictor is nearly flat and its least-squares weight
+large and unstable (null 95th percentile 0.84 against a real 0.98 on planted progress cells), while
+its t collapses. Planted cells, 20 permutations: tuned progress 1.00, expected 1.00, elapsed 1.00,
+remaining 0.77, place 0.03; median t 24.3, 18.6, 16.0, 6.3, 0.1 against null 95th percentiles
+0.6–0.9. The GLM cannot tell progress from elapsed steps on this task's regular legs; the nested
+models (progress gains for progress cells only) and the invariance across leg lengths do. The
+population decoder reads the bin at 0.94 from planted progress cells, 0.62 from elapsed cells, 0.24
+from place cells (chance about 0.2).
+- Goal-progress gate: 6 tests passed (3 min 31 s). Submitted the 33 goal-progress analyses (`sbatch/runs_goal_progress_v1.txt`) as an array at 12:16.
+- Slow suite on `30048d5`: 42 passed, 6 warnings, 55 min 38 s under load; the review's B1 is complete.
+
+**Lag code, first reading** (12:40; `lag_code_<run>_<policy>[_P<P>]_v1`, figures `figures/lag_code/`).
+dagger_C4_gru_Lnew_s2, ABC (22 held-out loops, 242 episodes, 69,800 samples): pooled leave-one-loop-out
+R² place 0.19, slots 0.27, ego 0.43, lag_phase 0.38, lag_step 0.31; untrained twin 0.50, 0.51, 0.58,
+0.63, 0.75. The untrained GRU is a fading input trace and is fitted better by every model, time lags
+best of all; the comparison that matters is the gain over place: lag_phase +0.19 trained against +0.13
+untrained, ego +0.24 against +0.08. Criterion: lag code, conveyor, task space (lag_phase over lag_step
++0.07; the untrained net has time over task space by 0.13), beats untrained, DSR: all pass. A maze map
+at every lag 1–8 (p 0.0005) against lags 1–2 only in the untrained net; neighbouring lag blocks
+28–61° apart; disentanglement 0.33 against a rotation null of 0.31 (p 0.005), far from anchored.
+AB (6 held-out loops): every goal-based model's held-out R² is negative (−0.02 to −0.13; place 0.06):
+leaving one of 6 loops out removes nodes' only appearances as goals, so AB is not scorable on held-out
+loops, as stage A found for its frames. The training-loop recordings (22 AB loops, with untrained
+twins) are queued as the frame-of-reference version, `runs_lag_code_train_v1.txt`, 15 tasks.
+
+**Lag code, C4 held-out loops, 15 nets** (12:55; `run_lag_code --table --tag v1`). ABC, 22 held-out
+loops and 240–242 episodes per net; the verdicts are the criterion's, gains in pooled leave-one-loop-out
+R² over place, the untrained twin's gain in brackets:
+
+| nets | lag_phase gain (untrained) | ego gain (untrained) | lag_phase − lag_step | lag code | conveyor | task space | lag beats untrained | DSR |
+|---|---|---|---|---|---|---|---|---|
+| DAgger GRU, 112 loops, s2 / s3 | +0.19 (+0.13) / +0.22 (+0.14) | +0.24 (+0.08) / +0.27 (+0.08) | +0.07 / +0.08 | ✓ ✓ | ✓ ✓ | ✓ ✓ | ✓ ✓ | **✓ ✓** |
+| DAgger GRU, 57 loops | +0.15 (+0.11) / +0.12 (+0.10) | +0.22 (+0.06) / +0.20 (+0.05) | +0.03 / +0.01 | ✓ ✗ | ✓ ✓ | ✓ ✓ | ✗ ✗ | ✗ ✗ |
+| DAgger LSTM, 112 / 57 loops (4) | +0.10 to +0.17 (+0.11 to +0.15) | +0.14 to +0.21 (+0.06 to +0.08) | +0.01 to +0.08 | ✓ ×4 | ✓ ×4 | ✓ ×4 | ✗ ×4 | ✗ ×4 |
+| RL GRU and LSTM (4) | +0.08 to +0.09 (+0.12) | +0.09 to +0.14 (+0.07 to +0.08) | −0.01 to −0.03 | ✗✗✓✓ | ✓ ×4 (beyond untrained: GRUs ✓, LSTMs ✗) | ✗ ×4 | ✗ ×4 | ✗ ×4 |
+| observers, window and stateful GRU (3) | +0.23 to +0.26 (+0.05 to +0.06) | +0.50 to +0.52 (+0.02 to +0.03) | +0.08 to +0.11 | ✗ ×3: slots 0.41–0.43 beats lag_phase 0.32–0.35 | ✓ ×3 | ✓ ×3 | ✓ ×3 | ✗ ×3, for want of the lag code over slots |
+
+- The untrained GRU's raw R² is higher than the trained net's under every model (place 0.50, lag in
+  time 0.75–0.79): an input-driven net is a fading trace of recent places. Only the gain over place
+  compares nets.
+- **The DAgger GRUs trained on 112 loops are the only nets that pass the whole criterion**: a lag code
+  in task space, beyond the untrained net's trace by 0.06–0.08, with task space beating time by 0.07–0.08
+  where the untrained net has time over task space by 0.13. Maze maps at all 8 lags (p 0.0005).
+- The RL nets' lag information in task space is no larger than an untrained net's, and lag in time fits
+  them better than lag in task space. What they hold beyond the untrained net is the conveyor of goals
+  (ego +0.09 to +0.14 against +0.07 to +0.08), and barely.
+- The observers hold goal identities: ego 0.58–0.61 and slots 0.41–0.43 against lag_phase 0.32–0.35.
+  An absolute code fits them better than a lag code, as C6's one-hot reading predicts.
+- Single units: disentanglement 0.28–0.36 against a rotation null of about 0.31 (p 0.005 in 12 of 15
+  trained ABC fits, 1.000 in RL GRU s2): slightly above rotations, far from anchored cells (0.95–0.99
+  planted). The untrained twins read 0.6–0.8 because each input-driven unit follows one lag.
+- The belt shift (the current goal decoded right after a reward against away from rewards) drops at
+  the reward step in the agents (e.g. DAgger GRU 112 s2: 0.45 away, 0.31 after; 'next' 0.47 → 0.22):
+  the shifted content is not yet in the away-from-reward format on the first step, or 'now' as a
+  vector defeats a location decoder; not pursued here.
+- AB: not scorable on 6 held-out loops (above); the training-loop version is running.
+
+**Throughput of the size runs** (benchmark of 2e6 steps per configuration on the interactive node, one
+8-episode evaluation included; the node was shared with the test suite, so the earlier points are
+inflated and the DAgger 256 point, run at the load peak, is unusable):
+
+| arm | 64 units | 128 | 256 | 512 |
+|---|---|---|---|---|
+| RL, seconds | 144 | 208 | 220 | 402 |
+| DAgger, seconds | 241 | 264 | 2,363 (load) | 756 |
+
+RL at 512 units costs about 1.9× the 128-unit run: with the real runs' 570–667 min at 128, about
+18–21 h, two resubmissions of the 12 h walltime. DAgger at 512 about 3×, 25–35 h, three. Wave 10
+is in the queue with `--resume`, so the walltime only sets how often `--unfinished` is resubmitted.
+- `run_size_trends.py` (step 5): one table and one figure of the ABC/AB battery against hidden size, drawn from each stage's saved results; run on the 128-unit nets as the first point (`figures/size_trends/2026-10-19_1239_size_trends_v1`); the 64/256/512 and curriculum nets fill in as they finish. The same runner is step 5's figure.
+
+## 2026-10-20 — cluster incident; the queue unstuck
+
+Overnight one cpu node went down ("Not responding"). Tasks that SLURM had placed on it failed to
+launch and were requeued on hold: 33 as "launch failed requeued held", which the owner can release,
+and 35 as "JobHeldAdmin", which only an administrator can. State at 08:40: lag code held-out array 23
+of 33 done (all 15 C4 nets, 8 of 18 C1/C2); training-loop lag-code array 0 of 15; goal-progress array
+0 of 33; wave 10: the two 512-unit RL runs timed out at 190–195M steps after 12 h, the other 10 held
+since their launch failure; wave 11: the RL S3 specialists finished (job 3780151_2 and _3, 9 h 53 and
+11 h 34), the DAgger ones timed out at 380M steps. Done: released every launch-failed hold; cancelled
+the admin-held tasks and resubmitted their indices as new arrays (lagcode 3781917: 8 tasks; lagtrain
+3781918: 6; goalprog 3781931: 21); resubmitted the four timed-out training tasks, which resume from
+their checkpoints (wave 10 tasks 10, 11 as job 3781932; wave 11 tasks 0, 1 as 3781954). Wave 12 waits
+for the two DAgger S3 nets.
+- 09:00: the failed launches were all on enc1-node3, which advertises idle; every held task now excludes it (`ExcNodeList`), the admin-held ones were cancelled and resubmitted with `--exclude=enc1-node3`; handoff §6 records the rule.
+
+**Lag code on the training-loop recordings, C4** (09:40; `run_lag_code --table --tag v1 --split train`;
+15 nets, AB 22 loops and ABC 35 or 90, 360–374 episodes per period; a frame of reference, since the
+nets trained on these loops, not a test of generalisation). Gains in pooled leave-one-loop-out R² over
+place, the untrained twin's in brackets:
+
+| nets | AB: lag_phase gain (untr.) | AB: ego gain (untr.) | ABC: lag_phase gain (untr.) | ABC: ego gain (untr.) | ABC: lag − step | ABC DSR |
+|---|---|---|---|---|---|---|
+| DAgger GRU, 112 loops (2) | +0.13, +0.14 (+0.06, +0.07) | +0.24, +0.24 (+0.03, +0.02) | +0.26, +0.30 (+0.17) | +0.32, +0.35 (+0.12) | +0.08, +0.09 | ✓ ✓ |
+| DAgger GRU, 57 loops (2) | +0.13, +0.11 (+0.07) | +0.23, +0.21 (+0.03, +0.02) | +0.26, +0.25 (+0.16) | +0.30, +0.30 (+0.11) | +0.07, +0.06 | ✓ ✓ |
+| DAgger LSTM, 112 / 57 loops (4) | −0.05 to +0.02 (+0.07, +0.08) | +0.07 to +0.11 (+0.03) | +0.18 to +0.23 (+0.16 to +0.18) | +0.23 to +0.28 (+0.11, +0.12) | +0.06 to +0.09 | 112: ✓ ✓; 57: ✗ ✗ |
+| RL GRU and LSTM (4) | −0.18 to −0.39 (+0.07 to +0.10) | −0.05 to −0.15 (+0.01 to +0.03) | +0.14 to +0.17 (+0.15 to +0.17) | +0.21 to +0.23 (+0.10, +0.11) | −0.00 to +0.01 | ✗ ×4 |
+| observers, window and stateful GRU (3) | +0.15 to +0.17 (+0.00 to +0.02) | +0.50 to +0.53 (−0.01 to +0.00) | +0.31, +0.32 (+0.07) | +0.54 to +0.58 (+0.04, +0.05) | +0.13 to +0.15 | ✗ ×3: slots beat lag_phase |
+
+- **ABC repeats the held-out verdicts with more loops behind them:** every DAgger GRU passes the whole
+  criterion, now the 57-loop ones too (lag excess +0.09–0.10); the 112-loop DAgger LSTMs pass (excess
+  +0.05–0.06), the 57-loop ones do not; the RL nets' task-space lag code equals the untrained trace's
+  (+0.14 to +0.17 against +0.15 to +0.17) and time fits them as well as task space, while their
+  conveyor of goals is beyond the trace (+0.21 to +0.23 against +0.10, +0.11); the observers carry
+  both codes far beyond the trace but the absolute-slots model fits them better than lag positions.
+- **AB:** the DAgger GRUs hold AB's two goals as a conveyor well beyond the trace (ego +0.21 to +0.24
+  against +0.02, +0.03) and a lag code slightly beyond it (+0.11 to +0.14 against +0.06, +0.07); the
+  DAgger LSTMs hold the conveyor only; the RL nets' AB activity is not explained by any node-based model
+  across loops (every held-out R² below the mean), as their AB planes' cross-talk in stage A implied;
+  the observers hold AB's goals as identities (ego +0.50 against 0). With two goals the slots model
+  is the ego model with a pointer, so the 'lag over slots' clause cannot be met in AB by any net: AB's
+  DSR verdict is structurally ✗ and is not read.
+- Single units: disentanglement 0.30–0.41 against rotation nulls near 0.31–0.33, p 0.005 in 26 of 30
+  fits; the trained nets lean slightly to the unit basis, nowhere near anchored cells.
+
+**Reading so far.** In the nets that act, what learning adds beyond an untrained net's fading trace of
+places is a conveyor of goals: the locations visited at the rewards, each in its own plane, moved on
+at each reward. A buffer of every lagged position in task space is added only by the DAgger GRUs, and
+modestly (+0.06 to +0.10 of R²). The RL nets hold the goals and the vector and nothing more of the
+past than an input trace gives. The passive observers, which must name the next reward's node, hold
+goal identities with an absolute flavour. The DSR as 'a lag buffer in task space' is therefore best
+supported in DAgger GRUs; in RL the DSR is the conveyor and not the buffer.
+
+**Lag code, item 29: C1 against C2 on held-out loops** (10:05; `run_lag_code --item29 --tag v1`; 17 of
+18 nets, the leaky RL net at 230 units still running; 151 held-out loops, 604 episodes each). Gains in
+pooled leave-one-loop-out R² over place, mean [range] over seeds:
+
+| condition, arm, cell | n | lag_phase gain | ego gain | slots gain | lag_phase − lag_step | untrained twin's lag gain | DSR |
+|---|---|---|---|---|---|---|---|
+| C1 RL GRU | 2 | +0.17 [+0.16, +0.18] | +0.22 [+0.21, +0.22] | +0.07 | +0.06 | +0.16 | 0/2 |
+| C1 RL LSTM | 2 | +0.15 [+0.14, +0.17] | +0.18 [+0.16, +0.20] | +0.06 | +0.05 | +0.14 | 0/2 |
+| C2 RL GRU | 2 | +0.19 [+0.18, +0.19] | +0.23 | +0.08 | +0.06 | +0.09 | 2/2 |
+| C2 RL LSTM | 2 | +0.16 [+0.16, +0.17] | +0.21 [+0.20, +0.21] | +0.07 | +0.05 | +0.07 | 2/2 |
+| C1 DAgger GRU | 2 | +0.33 [+0.32, +0.34] | +0.35 [+0.34, +0.37] | +0.08 | +0.18 | +0.20 | 2/2 |
+| C1 DAgger leaky | 1 | +0.27 | +0.27 | +0.06 | +0.11 | +0.17 | 1/1 |
+| C1 stateful GRU, leaky | 3 | +0.32 to +0.33 | +0.53 to +0.55 | +0.21 to +0.28 | +0.14 to +0.17 | +0.07 | 2/3 |
+| C1 window GRU, leaky | 3 | +0.26 to +0.32 | +0.40 to +0.51 | +0.18 to +0.19 | +0.12 to +0.17 | +0.07 | 3/3 |
+
+- **The goal index changes nothing in the trained code.** C1 and C2 RL nets gain the same from every
+  model: lag_phase +0.17 against +0.19, ego +0.22 against +0.23, slots +0.07 in both (n = 4 and 4,
+  Mann-Whitney on slots p 0.20, on lag_phase − lag_step p 0.56). Told the index, the net still holds
+  its goals as a conveyor and not as absolute slots, which gain a third of what the conveyor gains.
+  That is E1, item 29's answer: the code serves memory of goal locations, not state tracking.
+- **The untrained baseline depends on the inputs, so its margin is not comparable across conditions
+  or arms.** The untrained C2 twin carries the goal-index input: place explains 0.28 of it against
+  0.51 in C1, and its lag gain over place is +0.09 against +0.17. The same trained gain therefore
+  'beats the untrained net' in C2 and not in C1 (p 0.03 on the excess is a fact about the twins, not
+  about the codes). The observers' twins, which lack the previous-move input, gain only +0.07 from
+  lags, so their excesses are inflated against the agents'. The criterion's 'beats untrained' clause
+  is read within a net; the gains over place are what is compared between nets.
+- **Against their own twins, the RL ABCD nets add no task-space lag code** (+0.17 against +0.16 in C1)
+  but a conveyor (+0.22 against +0.10, excess +0.11 in C1 and +0.17 in C2), and task space beats time
+  by +0.05 to +0.06 where the untrained twin has time over task space by 0.13. The DAgger GRUs add
+  both, strongly (lag +0.33 against +0.20; task space over time +0.18). The observers add both and
+  an absolute-slot component (slots +0.18 to +0.28 against +0.06 to +0.08 in the agents).
+- Single units: disentanglement 0.29–0.35 in RL and the observers, 0.40–0.45 in the DAgger nets,
+  against rotation nulls near 0.31, p ≤ 0.025 in 16 of 17: a slight lean to the unit basis, nowhere
+  near anchored cells (planted 0.95–0.99). The DAgger nets lean most.
+- Maze maps at every lag in every trained net (the figure of rl_C1_gru_Lnew_s2: p 0.0005 at lags 1–11
+  against lags 1–3 in its untrained twin); neighbouring lag blocks 30–60° apart.
+- The 18th net (10:30): the leaky RL net at 230 units with backprop 64, the one ungated cell that
+  passed the gate, follows the gated RL nets and more weakly: lag_phase gain +0.10 against its twin's
+  +0.10, conveyor +0.12 against +0.06, lag in time over task space by 0.03, disentanglement 0.39
+  (p 0.005). All 78 lag-code results exist: 18 full-maze nets, 15 C4 nets × 2 periods on held-out and
+  on training-loop recordings.
+
+**Goal progress: the array was too slow for its walltime** (10:45). After 45 min no task had
+finished. Timed on one C4 period (69,800 samples, 22 loops): the GLM's leave-one-loop-out fit cost
+4.1 s per call, 101 calls per bin setting, two settings, trained and untrained: about 75 min per C4
+task and about 3 h for a full-maze task with 151 loops, over the 2 h walltime. The cost was the
+per-bin means, recomputed from the whole training fold by boolean masking at every fold and
+permutation. `progress_glm` now keeps per-loop sufficient statistics (one sparse product per call) and
+solves every unit at once; it reproduces the loop version to 1e-11 on every output (planted record,
+3 permutations) and costs 1.9 s per call on the C4 period, about 2 s on 151 loops. The 18 full-maze
+tasks were cancelled before their walltime (nothing is saved until a task ends) and are resubmitted
+once the gate tests pass on the final code; the 15 C4 tasks, started on the old code, finish within
+their walltime.
+
+**Goal progress, first results (v1, 48 files, 11:15) and three amendments before they are read.**
+The 33 tasks finished (wave 12, the curriculum runs from the four ABC specialists, submitted as job
+3783153 at 11:10). Three readouts of v1 are wrong or misleading and are replaced, with the v1 files
+kept: (1) the invariance null shuffled group labels across legs, which makes every group's map the
+overall map and their agreement 1, so no unit could beat it (0.00 invariant everywhere); the bar is
+now each group's own split-half reliability, and a map holds when the cross-group agreement is at
+least 0.9 of it (planted progress cells 0.98 across leg lengths, planted elapsed cells 0.31); (2) the
+progress subspace was taken after the rank planes' components had been projected out, so its angles
+to the planes were 90° by construction; it is now taken from the place residual, and the decoding is
+reported with and without the planes; (3) the units ranked most tuned by the t statistic were
+saturated units pinned near ±1 with flat maps, since a tiny systematic wobble gives a large t: a
+tuned unit must now also span 0.25 of its own s.d. between its highest and lowest bin (planted
+progress cells span 1.8, place cells 0.36 at the median), and the figures rank tuned units by effect.
+The polar sheet now draws activity above the unit's minimum, since tanh units go negative. The GLM
+and nested-model numbers of v1 are unchanged by (1) and (2); the tuned fractions change with (3).
+What v1 already shows, to be confirmed in v2: the thesis's test labels 0.6–0.9 of the units tuned in
+every trained net and 0.9–0.96 in every untrained twin: in these nets it reads the reward transient
+and the approach, which any input-driven net has. Beyond elapsed and remaining steps, retrospective
+progress gains more than 0.02 R² in 0–8% of a full-maze agent's units and online expected progress in
+12–27% of the RL nets' units and 0–6% of the DAgger and observer nets'. Rerun as v2 once the gate
+passes on the final code.
+- Goal-progress gate on the final code: 6 passed (1 min 14 s). v2 submitted at 10:48 (`sbatch/runs_goal_progress_v2.txt`, 33 tasks).
+
+
+### 2026-10-20 (afternoon): goal progress v2 read, the two components, the polar port, v3
+
+**The v2 array.** Job 3783356 ran 10:48 to 12:00 and 32 of its 33 tasks completed. At 12:03 I cancelled the
+array believing it had just started, which killed the one task still running, `rl_C1_leaky_Lnew_s2_h230_bptt64`,
+the 230-unit net whose task takes more than 2 h (corrected 15:00; I first named the wrong net): 47 of 48 result
+files exist with tag v2. v3 reruns every net.
+
+**The two components (user's question).** Any fraction-of-the-way code needs both how far since the reward
+and how far there is to go; what I had called "retrospective" and "online" differ only in the denominator,
+the leg's length as it turned out against elapsed plus the shortest remaining path. Renamed in the docs:
+`progress` = the realised fraction, `expected` = the online fraction. `nested_models` now fits a chain,
+place + previous move, + elapsed, + remaining, + both (base), then base + each fraction and base + elapsed
+× remaining, and reports which units carry each component, which need both, and which carry a fraction
+beyond both (`COMPONENT_MODELS`; gate extended: planted elapsed cells gain from elapsed and not from
+remaining, remaining cells the reverse, progress cells from both; 7 tests pass).
+
+**The elapsed cap.** The base model's elapsed one-hot was capped at 4 steps. Agents wander on held-out
+loops with the slips, so the cap pooled a large share of the samples and left the fraction bins free to
+gain from elapsed steps alone there. Measured by sample on four recordings (steps after lap 1, finished
+legs):
+
+| recording | samples | median leg | 90th pct leg | beyond cap 4 | beyond 8 | beyond 12 | beyond 16 |
+|---|---|---|---|---|---|---|---|
+| rl_C1_gru_Lnew_s2_slip | 163,845 | 6 | 16 | 0.251 | 0.092 | 0.046 | 0.024 |
+| dagger_C1_gru_Lnew_s2_bptt64_slip | 141,420 | 6 | 10 | 0.191 | 0.038 | 0.009 | 0.003 |
+| window_C1_gru_Lnew_s2_oracle | — | 6 | 10 | 0.182 | 0.032 | 0.005 | 0.001 |
+| dagger_C4_gru_Lnew_s2_bptt64_slip | 141,420 | 6 | 12 | 0.213 | 0.063 | 0.026 | 0.011 |
+
+`ELAPSED_MAX` is now 16 (`REMAINING_MAX` 8 is the maximum on either maze). The v2 "online fraction" gains
+in RL nets below may therefore be partly elapsed steps beyond the old cap; v3 decides.
+
+**Polar maps ported to the thesis's time-normalisation.** The thesis stretches each state to 90 bins so
+every frame gets its bin (§2.6). v1 and v2 put each step into a single 1° bin and filled the empty bins
+with the loop's mean before smoothing, which drew the raw traces as starbursts. Now the step at elapsed
+e of a leg of L steps owns the bins whose centres fall in [e, e + 1) × (360/P)/L of its state's wedge
+(45 bins per step on a 2-step ABCD leg, 22 or 23 on a 4-step leg), a finished leg fills its wedge, and
+the smoothing is a normalised convolution (σ 10°, circular). The radius stays activity above the unit's
+minimum over the row; the row's min and max are printed. A step owns the interval it begins, as the
+5-bin maps do, so a peak sits up to half a step after the step's value (planted centres 0.18 / 0.38 /
+0.54 / 0.73 peak at 0.30 / 0.56 / 0.66 / 0.83 of the state). Gate: a hand-made two-lap AB episode fills
+45 bins per step, a constant unit stays constant, the smoothing keeps the mean. Viewed on planted cells
+(clean four-fold petals) and on rl_C1_gru_Lnew_s2's v2 units (lobes at consistent phases for units 10
+and 115, loop-dependent shapes for 17 and 95). Methods 12 records both versions.
+
+**Clean twins.** `rl_C1_gru_Lnew_s2_clean_untrained.npz` and `rl_C2_gru_Lnew_s3_clean_untrained.npz`
+built (trained cell reproduces the recording, max |diff| 0.00024); the clean pair is in v3 as the slip
+check.
+
+**v2 reading** (`run_goal_progress --table --tag v2`; final for the GLM, the invariance and the
+population code, which v3 does not change; 47 files, 17 full-maze nets and 15 ABC/AB nets by period):
+
+| readout | full-maze nets (n = 17) | ABC/AB nets by period (n = 30) |
+|---|---|---|
+| tuned, 5 bins, trained | 0.42 to 0.84 | 0.32 to 0.73 |
+| tuned, 5 bins, untrained twin | 0.58 to 0.89; ≥ trained in 15 of 17 | 0.38 to 0.84; ≥ trained in all 15 ABC periods and 5 of 15 AB periods |
+| peak bins of tuned units | bins 1 and 5 dominate (rl_C1_gru s2: 24, 2, 1, 9, 24 of 60; dagger_C1_gru s2: 38, 12, 2, 10, 25 of 87) | the same shape |
+| units gaining > 0.02 R² from the realised / online fraction / elapsed × remaining (cap 4) | DAgger 0.00–0.02 / 0.00–0.06 / 0.00–0.01; RL 0.01–0.07 / 0.12–0.27 / 0.02–0.09; observers 0.00 / 0.00–0.01 / 0.00 | AB period: 0.02–0.16 / 0.03–0.27 / 0.09–0.29; ABC: 0.00–0.08 / 0.00–0.23 / 0.00–0.14 |
+| online fraction beats realised, share of gaining units | 1.00 in every net with a gain | 0.21 to 1.00 |
+| map across leg lengths: median r / ceiling / invariant at 0.9 | 0.58–0.90 / 1.00 / 0.20–0.51 | 0.29–0.73 / 0.99–1.00 / 0.07–0.33 |
+| map across goal nodes: median r / invariant | 0.23–0.80 / 0.03–0.41 | 0.08–0.61 / 0.00–0.16 |
+| progress bin decoded from the place residual, trained (untrained; chance) | 0.55–0.74 (0.54–0.72; 0.25–0.28) | 0.35–0.60 (0.51–0.70; 0.25–0.28), untrained higher in 28 of 30 |
+| decoded with the rank planes' components removed | within 0.02 of the above | within 0.05 |
+| progress subspace angles to the rank planes | 52° to 88°, 64 of 68 above 75° | 65° to 89° |
+
+Reading. By the thesis's labels most units in every net are "goal-progress tuned", and so are most units
+of the untrained twins driven with the same inputs: the label is carried by the reward step (bin 1, the
+input holds the reward) and the approach (bin 5, the 'now' vector shortening), which the inputs give any
+net. The mid-leg, length-invariant progress cell of mFC is not there at the single-unit level: the peaks
+avoid the middle bins and the maps hold across leg lengths in a fifth to a half of the tuned units at
+the 0.9 ratio, less across goal nodes. At the population level the bin is decodable but no better than
+from the untrained twin, and it does not live in the rank planes. The one trained-specific signal is the
+online fraction beyond its components in RL nets, 12 to 27% of units in v2, absent in DAgger nets and
+observers; whether it survives the raised cap is v3's question. v3: `sbatch/runs_goal_progress_v3.txt`,
+35 tasks (the 33 of v2 and the clean pair), job 3783916, submitted 12:58 with `--exclude=enc1-node3`, 8 GB, 2 h;
+an earlier submission of the same file (3783881, 12:35) was cancelled before any task wrote a result, to raise the
+elapsed cap first. Gate on the final code: 7 passed (1 min 17 s).
+
+### 2026-10-20 14:30: the same goal-progress unit in both tasks of an ABC/AB net
+
+User request (13:40): what goal-progress neurons look like in the task-switching nets, the best-performing
+RL and DAgger ones, with the same unit's AB row above its ABC row. Decisions in the widget: nets by held-out
+known legs in the last quarter (`periods_structure_performance_v2_r3.json`), `rl_C4_lstm_Lnew_s3_bptt64`
+(AB / ABC 0.87 / 0.94) and `dagger_C4_lstm_Lnew_s3_bptt64` (0.95 / 0.96); units = the 12 tuned units of
+largest ABC effect, shown in AB whatever their AB status, then 6 at random.
+
+Built: `plotting.polar_panel` (the per-panel drawing, shared with `plot_progress_polar`, whose output is
+pixel-identical before and after), `plotting.plot_progress_polar_periods`, `run_goal_progress.periods_polar`
+and `--periods-polar`; methods 12 and README updated. Gate (`tests/test_goal_progress.py`, 8 tests): on
+ABC/AB behaviour with planted progress cells, the polar peak phase agrees between the periods (median
+circular difference below 0.1 of a state) and the figure has one row per task per unit. Figures
+`figures/goal_progress/2026-10-20_1427_<net>_slip_periods_v3_polar.{png,pdf}`; the units and their numbers
+in `data/results/goal_progress_<net>_slip_periods_v3.json`.
+
+| net | top ABC units tuned in AB | top units keeping their peak phase in AB (within 0.1 of a state) | random units tuned in AB | random units keeping the phase | ABC effects of the top 12 | ABC peak phases of the top 12 |
+|---|---|---|---|---|---|---|
+| rl_C4_lstm_Lnew_s3 | 11 of 12 | 10 of 12 | 3 of 6 | 5 of 6 | 1.01–1.78 | 0.11–0.22 in 7 units, 0.76–0.85 in 5 |
+| dagger_C4_lstm_Lnew_s3 | 12 of 12 | 12 of 12 | 1 of 6 | 3 of 6 | 0.92–1.28 | 0.12–0.31 in 5 units, 0.80–0.87 in 7 |
+
+Reading, by eye and by the numbers. In both nets the strongest goal-progress units show one lobe per
+state of equal size in both tasks, two lobes 180° apart in AB and three 120° apart in ABC, at the same
+phase of the state: the tuning is state-invariant and carries from one task to the other, which is the
+mice's signature (thesis fig. 4.2, El-Gaby 2024). But the phases sit at the two ends of the leg: the
+reward step and the one after it (0.1–0.3 of a state; the input carries the reward there) or the approach
+(0.8–0.9; the 'now' vector is short), and not one of the 24 top units peaks mid-leg (0.4–0.6), where the
+mice's cells tile every phase. A few loops modulate weakly (rl unit 80 on P3_15; dagger unit 114 on P3_0,
+P3_1, P3_13, P3_15). The random units' phase agreement (5 of 6 in RL) is partly chance: the common peaks
+are the same two ends. So the ABC/AB nets, like the full-maze nets (v2 reading above), carry
+goal-progress tuning that generalises across states and tasks, at the phases the inputs mark.
+
+### 2026-10-20 15:00: goal progress v3 read
+
+Job 3783916: 34 of 35 tasks completed by 14:10 (the longest 73 min); task 8, `rl_C1_leaky_Lnew_s2_h230_bptt64`,
+timed out at 2 h as in v2 (230 units; its GLM and nested models scale with the units) and is resubmitted as
+job 3784123 with 5 h. 49 of 50 result files; `run_goal_progress --table --tag v3` (the table now names the clean
+recordings and skips the cross-task records). The GLM, invariance and population numbers equal v2's, as they
+must; what v3 adds is below.
+
+**The components** (units gaining > 0.02 R² from elapsed over place / remaining over place / both over the
+better single component; fractions beyond both: realised / online / elapsed × remaining; elapsed cap 16):
+
+| nets | elapsed | remaining | both | realised fraction | online fraction | elapsed × remaining |
+|---|---|---|---|---|---|---|
+| full-maze agents, n = 11 (DAgger 3, RL 8) | 0.56–0.88 | 0.04–0.22 | 0.00–0.18 | 0.00 | 0.00 | 0.00–0.06 |
+| full-maze observers, n = 6 | 0.47–0.75 | 0.01–0.09 | 0.00–0.05 | 0.00 | 0.00 | 0.00 |
+| ABC periods, n = 15 | 0.42–0.86 | 0.00–0.12 | 0.00–0.14 | 0.00–0.02 | 0.00–0.06 | 0.00–0.07 |
+| AB periods, n = 15 | 0.43–0.71 | 0.07–0.21 | 0.07–0.21 | 0.02–0.18 | 0.02–0.28 | 0.09–0.26 |
+
+The one component the nets carry is elapsed steps since the reward, in half to nine tenths of the units;
+remaining steps in a fifth at most, both in fewer, and a fraction beyond both in no unit of any full-maze net
+or ABC period. v2's "online fraction in 12–27% of RL units" was the elapsed cap at 4: with the cap at 16 those
+gains are 0.00 in every full-maze net (and ABC's 0.23 in rl_C4_lstm_Lnew_s2 is 0.04). The AB periods keep gains,
+and the elapsed × remaining one-hot gains as much as the fractions: on a two-goal loop any function of the leg's
+length, the distance between the pair, is a nonlinear function of elapsed + remaining and is learnable across
+loops, so these are not evidence of a fraction code; a base model with the leg's length would settle it (open).
+
+**The slip check** (`rl_C1_gru_Lnew_s2` and `rl_C2_gru_Lnew_s3` on clean recordings with new untrained twins):
+
+| readout | C1 GRU s2 clean / slip | C2 GRU s3 clean / slip |
+|---|---|---|
+| tuned, 5 bins, trained (untrained) | 0.23 (0.27) / 0.47 (0.80) | 0.38 (0.67) / 0.42 (0.58) |
+| tuned, 3 bins, trained (untrained) | 0.35 (0.75) / 0.37 (0.72) | 0.41 (0.59) / 0.39 (0.54) |
+| samples on legs of 5+ steps, loops with such legs | 69,357, 144 / 103,175, 151 | 67,957, 130 / 100,619, 151 |
+| components: elapsed / remaining / both | 0.59 / 0.29 / 0.25 vs 0.66 / 0.09 / 0.09 | 0.61 / 0.25 / 0.23 vs 0.61 / 0.10 / 0.09 |
+| fractions beyond both | 0.00 / 0.00 / 0.02 vs 0.00 / 0.00 / 0.02 | 0.00 / 0.00 / 0.04 vs 0.00 / 0.00 / 0.01 |
+| map across lengths: median r / invariant | 0.72 / 0.29 vs 0.65 / 0.31 | 0.72 / 0.30 vs 0.70 / 0.34 |
+| progress decoded, trained (untrained; chance) | 0.79 (0.85; 0.31) vs 0.59 (0.62; 0.26) | 0.82 (0.82; 0.31) vs 0.61 (0.61; 0.26) |
+
+The 3-bin test on every leg, the components, the fractions and the invariance do not depend on the slips. The
+5-bin test on legs of 5+ steps does in one of the two nets: on clean paths those legs are the fixed 6- and
+8-step routes, where progress and place run together within a loop, and the trained fraction drops from 0.47
+to 0.23 and the untrained twin's from 0.80 to 0.27; in the other net both move little. The slips' varied routes,
+like the mice's, are what lets the 5-bin test separate progress from place. The population decoder is higher on
+clean paths for trained and untrained alike (chance rises too, 0.31: the bin distribution changes). Nothing in
+the reading above hinges on the slips.
+
+**Figures.** `figures/goal_progress/2026-10-20_13*_*_v3_{summary,polar}`: the summary's panel d now shows the
+chain place + move → +elapsed → +remaining → both → + fractions (in rl_C1_gru_Lnew_s2: 0.21 → 0.35 → 0.21 →
+0.35 → 0.35 pooled R²; the untrained twin 0.79 → 0.85 flat); panel h's top tuned units are monotonic ramps, up
+or down the leg. Panel c's title overlapped d's in the saved figures; shortened in the code for the next runs.
+
+**Reading, final for these nets.** The nets have no goal-progress cells in the thesis's sense. What they carry
+is the count of steps since the reward (most units), a little of the distance to go, no fraction of the leg
+beyond those; the thesis's test labels most units tuned because the reward step and the approach dominate the
+activity, in the untrained twins as much as in the trained nets; the tuning that is there generalises across
+states and tasks (the cross-task sheets, 14:30) but sits at the two ends of the leg, where the mice's cells
+tile every phase. The review's goal-progress postscript is regraded accordingly.
+
+### 2026-10-20 15:40: the episodes of a loop aligned by goal identity in the polar maps (v3a)
+
+User's question: does a loop's panel rotate a 2-3-4-1 episode back to 1-2-3-4? It did not. An episode starts
+its loop at a random rotation (`rollout.make_held_out_episodes`) and the polar angle used the episode's own
+goal index, so the four episodes of a loop put different goal pairs, with different leg lengths, into the same
+wedge. Decision (user): align the episodes. Now `goal_progress.canonical_state` gives the goal's position in
+the loop's canonical order, the loop's smallest place first, and `polar_maps` uses it; every episode of a loop
+puts the same pair in the same wedge, as the thesis aligns its sessions to reward a. Nothing numeric changes:
+the GLM, the nested models, the invariance and the population code never used the goal index. Gate: two
+episodes of one AB loop that start at different goals, coded by the input place, give the same raw map bin for
+bin once aligned (9 tests pass, 2 min 8 s).
+
+Regenerated under tag v3a without rerunning the battery (`run_goal_progress --polar-only --tag v3 --out_tag
+v3a`, which recomputes the maps from the recording for the units the v3 result shows): 49 files
+`data/results/goal_progress_<stem>[_P<P>]_polar_v3a.npz` and figures `figures/goal_progress/2026-10-20_15{27-31}_
+*_v3a_polar`; the 230-unit leaky net follows when its v3 task ends. The `polar_*` keys of the v3 results and
+the v3 polar figures are the unaligned version; the cross-task sheets too (`--periods-polar --out_tag v3a`):
+
+| net | top ABC units tuned in AB | top units keeping their peak phase in AB, aligned (unaligned) | random units keeping the phase, aligned (unaligned) |
+|---|---|---|---|
+| rl_C4_lstm_Lnew_s3 | 11 of 12 | 11 of 12 (10 of 12) | 6 of 6 (5 of 6) |
+| dagger_C4_lstm_Lnew_s3 | 12 of 12 | 9 of 12 (12 of 12) | 2 of 6 (3 of 6) |
+
+The three DAgger units that leave the 0.1 window keep the same end of the leg (0.12 against 0.38; 0.67 against
+0.82; 0.89 against 0.67); the reading of 14:30 stands. What the alignment reveals is in the per-loop panels:
+the lobes of a unit now differ in size between the states of one loop (rl_C1_gru_Lnew_s2 clean, units 10 and
+17; dagger_C4_lstm_Lnew_s3, unit 24 in ABC loop P3_11, unit 114 in AB), so the amplitude of these units
+depends on which pair the leg belongs to, which pooling by the episode's goal index averaged away. That is
+consistent with the low invariance across goal nodes (0.03–0.41 invariant) and with the place and goal-vector
+components of the activity: the units are not pure progress cells. The mean over loops still shares only the
+phase, since the pairs differ between loops.
+
+### 2026-10-20 20:15: the 230-unit leaky net's goal-progress row; the size runs
+
+Job 3784123 (`rl_C1_leaky_Lnew_s2_h230_bptt64`, 230 units) completed in 1 h 55 min; the v3 table has all 18
+full-maze nets and the clean pair. Its row: tuned 0.47 (untrained 0.58) on 5 bins, 0.40 (0.47) on 3; peaks
+[53, 6, 0, 10, 38] of 107 tuned units, the two ends again; components elapsed / remaining / both 0.66 / 0.09 /
+0.06; fractions beyond both 0.00 / 0.00 / 0.01; map across lengths r 0.72, invariant 0.33; progress decoded
+0.54 (untrained 0.52; chance 0.25). The same reading as the 128-unit nets. Its aligned polar sheet:
+`figures/goal_progress/2026-10-20_2011_rl_C1_leaky_Lnew_s2_h230_bptt64_slip_v3a_polar`.
+
+Size and curriculum runs at 20:12: the four 64-unit runs finished (4e8 steps, 8 h 19 min to 11 h 29 min of
+wall time) and `rl_C4_gru_Lnew_s3_bptt64_initS3` finished (8 h 59 min); the two 512-unit RL runs had timed
+out once at 23:38 on 2026-10-19 and were resumed. Still running against their 12 h limits: the 256-unit runs
+(DAgger at 300–305M steps, RL at 380M), the 512-unit runs (DAgger 165–175M, RL 385–395M) and three
+curriculum runs (DAgger 270–295M, RL s2 395M). Each is resubmitted with `make_runs --unfinished` as its task
+times out (`--resume` continues from the last checkpoint).
+
+### 2026-10-20 22:55: size and curriculum runs, first finishes; recordings started
+
+At 22:48, 10 of the 16 runs have finished (4e8 steps): the four 64-unit runs (499–689 min of wall time), the
+RL 256-unit pair (744–749 min), the RL 512-unit pair (1440–1478 min, over two 12 h rounds) and the RL curriculum
+pair (538–575 min). Unfinished and resumed: the DAgger 256-unit pair at 365–375M (job 3785007, tasks resumed at
+20:19 when the first 12 h round timed out), the DAgger 512-unit pair at 200–205M (same job; two more rounds),
+and the DAgger curriculum pair at 355–375M (job 3785310, 22:43). The resubmission script resubmits each wave's
+unfinished tasks when its tasks leave the queue; `--resume` continues from the last checkpoint.
+
+Recordings of the finished nets started 22:55 on the interactive node, as for the 15 ABC/AB nets (methods 11):
+held-out `--n_loops 151 --balance 240`, training loops `--n_loops 151 --balance 360 --split train`, and the
+untrained twin of each (`--untrained`; for the curriculum nets the twin is the S3 source's step-0 net, by
+`rollout.untrained_record`). The battery follows: `run_periods` stages with the planted references at the
+net's size, `run_lag_code` by period, `run_goal_progress`, then `run_size_trends`.
+
+### 2026-10-20 23:05: recordings of the ten finished size and curriculum nets; the battery submitted
+
+Recordings done 22:55–23:00 (`sbatch/record_size_nets.sh`): 40 files, the four per net; every untrained twin
+reproduces its recording's h within 0.00024 (the curriculum nets' twins are their S3 source's step-0 nets).
+The battery submitted at 23:03 as job 3785344 (`sbatch/runs_size_battery_r1.txt`, 90 tasks, 16 GB, 8 h,
+`--exclude=enc1-node3`): per net `run_periods` stage A (tag v2), `--mechanism` (v2), `--event` (v3),
+`--gating` (v3), `--structure` (v2), `--ablation` (v1), `run_lag_code` v1 on the held-out and the
+training-loop recording, and `run_goal_progress` v3, the tags `run_size_trends` reads (its goal-progress
+tag is now v3, with v1 as the fallback). The six DAgger nets still training get the same round when they
+finish (`sbatch/size_battery_runs.sh` lists only nets with recordings and no stage A result).
+
+**Pre-registered predictions, before any size result is read** (the plan's step 5, 2026-10-19), against
+H = 64, 128, 256, 512 and the curriculum nets:
+
+| hypothesis | what the measures would show |
+|---|---|
+| capacity frees a representation per period | the task-structure-tuned fraction rises with H toward the mice's third (poster and goals designs); 'split' gains on 'top' and 'shared' in the model comparison; the AB-in-ABC transfer falls; the cross-period plane angles rise toward the split-half ceiling; the period stays decodable 10 steps after t* |
+| capacity changes nothing but precision | the same numbers flat in H; planes separate better in bigger nets only |
+| the curriculum builds AB beside ABC | the S3-pretrained nets, after C4 training, have more tuned units, a worse AB-in-ABC transfer and a lesion of 'next+1' that does not hurt AB; the S3 nets themselves are the ABC specialists for item 27 |
+
+Caveat carried from the review: the planted references of the structure stage and of stage A's calibration
+are at 128 units (`run_periods --planted` has no `--n_units`), so the chance lines for the 64-, 256- and
+512-unit nets are not at their size; a planted calibration per size is the open item in handoff §10.
+
+### 2026-10-21 01:50: size battery round 1; a first, provisional size-trend table
+
+Job 3785344 (90 tasks) ended at 01:41: 70 completed, 20 out of memory at 16 GB, the `--event` and
+`--structure` stages of every net (MaxRSS at the kill 0.3–15 GB in the event stage, 0.7–17 GB in the
+structure stage; the two stages that had run on the 64 GB interactive node before). Resubmitted with 60 GB as
+job 3785652 (`runs_size_battery_r1b.txt`, 20 tasks); the ablation stage needs the structure result, so its 10
+tasks are queued after it (`runs_size_battery_r1c.txt`, `--dependency=afterany`). Stage A took the most memory of
+the rest; goal progress at 512 units took 2 h 27 min and 3.6 GB. Overnight the DAgger 256-unit and curriculum
+pairs finished (14 of 16 runs; the 512-unit DAgger pair continues); their recordings started 01:45.
+
+`run_size_trends --tag v2` on what exists (`data/results/size_trends_v2.json`,
+`figures/size_trends/2026-10-21_0142_size_trends_v2`): the 10 size and curriculum nets of round 1 with stage A,
+mechanism, gating, lag code and goal progress; the structure-tuned fractions, the event ratio and the decoding
+10 steps after t* are blank for them until round 1b. Provisional, read before the structure stage, against the
+predictions of 23:05:
+
+| measure | 64 units (n = 4) | 128 units (GRU, Lnew, n = 4) | 256 units (RL, n = 2) | 512 units (RL, n = 2) | curriculum (RL, n = 2) |
+|---|---|---|---|---|---|
+| AB known legs, last quarter (passes) | DAgger 0.86, 0.94 (2 of 2); RL 0.65, 0.78 (0 of 2) | DAgger 0.95, 0.93; RL 0.81, 0.84 (all pass) | 0.81, 0.83 (2 of 2) | 0.73, 0.84 (1 of 2) | 0.73, 0.69 (0 of 2) |
+| AB's 'now' in ABC's 'now' plane, over ABC's own | DAgger 0.64, 0.66; RL 0.74, 1.26 | DAgger 0.78, 0.74; RL 0.97, 1.07 | 0.89, 0.80 | 1.04, 0.64 | 0.66, 1.23 |
+| R² split minus top | −0.05 to 0.00 | −0.16 to −0.02 | −0.16, −0.14 | −0.12, −0.13 | −0.05, −0.22 |
+| angle between AB's and ABC's 'now' planes | DAgger 25°, 20°; RL 20°, 25° | DAgger 20°, 19°; RL 33°, 33° | 42°, 43° | 43°, 31° | 24°, 31° |
+| period decoded after lap 1 | 0.64–0.71 | 0.74–0.84 | 0.73, 0.75 | 0.71, 0.77 | 0.65, 0.61 |
+| lag code: lag_phase gain over place minus the twin's (DSR at 0.05) | DAgger 0.10, 0.09 (DSR); RL 0.00, 0.00 | DAgger 0.07, 0.08 (DSR); RL −0.04, −0.04 | −0.07, −0.09 | −0.07, −0.06 | −0.05, −0.08 |
+| conveyor: ego gain over place minus the twin's | DAgger 0.22, 0.21; RL 0.08, 0.10 | DAgger 0.17, 0.19; RL 0.07, 0.05 | 0.03, 0.01 | 0.03, 0.03 | 0.00, 0.06 |
+| lag code in single units (disentanglement) | 0.33–0.37 | 0.30–0.35 | 0.32, 0.29 | 0.32, 0.32 | 0.44, 0.31 |
+| goal-progress tuned, 5 bins | 0.55–0.75 | 0.46–0.71 | 0.60–0.70 | 0.55–0.65 | 0.60–0.70 |
+
+First reading, to be redone with the structure stage: (1) DAgger passes AB at every size; RL fails AB at 64
+units in both seeds, in one 512-unit seed, and in both curriculum nets, so for RL starting from an ABC
+specialist hurts AB rather than building it beside ABC. (2) No size shows a conveyor per period (split minus
+top ≤ 0 everywhere). The AB and ABC 'now' planes separate more in the bigger RL nets, 33° at 128 units against
+42° at 256 and 31–43° at 512, and not in DAgger (19–25°), in line with "capacity changes precision": the planes
+separate better, the shared conveyor stays. (3) The DAgger DSR lag code holds at 64 units, with the largest
+conveyor gains of any net (0.21–0.22); the RL conveyor signal shrinks with size, 0.08–0.10 at 64 units to
+0.01–0.03 at 256 and 512. (4) Single-unit disentanglement sits at its null (0.3) at every size, and the
+goal-progress tuned fraction at 0.5–0.75, as in the 128-unit nets. The test of the capacity hypothesis, the
+task-structure-tuned fraction, waits for round 1b.
+
+### 2026-10-21 02:00: battery round 2 submitted
+
+The DAgger 256-unit and curriculum pairs recorded (16 files, twins within 0.00024). Their battery as three
+arrays: 3785675 (24 tasks, stage A, mechanism, gating, lag code ×2, goal progress; 16 GB), 3785676 (8 tasks,
+event and structure; 60 GB) and 3785677 (4 ablation tasks, after 3785676). The 512-unit DAgger pair is on its
+second resumed round; round 3 follows the same way when it finishes.
+
+### 2026-10-21 03:40: the structure and event stages of 14 size and curriculum nets; the ablation misfiled
+
+Rounds 1b (event and structure at 60 GB: MaxRSS up to 21 GB, so 32 GB would do) and 2 (the DAgger 256-unit
+and curriculum pairs, every stage) completed by 03:19. The ablation tasks of rounds 1c and 2 did not run the
+ablation: `run_periods` dispatches it on `--structure --ablation` together, and `--ablation` alone falls
+through to stage A, so those 14 tasks reran stage A under tag v1 (`periods_<run>_v1.{npz,json}` for the 14
+nets, accidental duplicates of the v2 stage A with the same seed; kept, as nothing is deleted) and round 1c
+then failed on the existing v1 files. The generator now writes `--structure --ablation`; the ablation of the
+14 nets is job 3785953 (`runs_size_battery_r1d.txt`). `run_size_trends --tag v2` redrawn:
+`size_trends_v2_2026-10-21_0320.json`, `figures/size_trends/2026-10-21_0320_size_trends_v2`.
+
+**Task-structure-tuned units by size** (GRU, level new; goals design / the poster's design; the untrained
+twin's goals-design fraction in brackets):
+
+| H | DAgger s2 | DAgger s3 | RL s2 | RL s3 |
+|---|---|---|---|---|
+| 64 | 0.19 / 0.03 (0.00) | 0.11 / 0.02 (0.00) | 0.09 / 0.02 (0.00) | 0.03 / 0.05 (0.02) |
+| 128 | 0.15 / 0.02 (0.00) | 0.13 / 0.03 (0.00) | 0.08 / 0.03 (0.02) | 0.05 / 0.04 (0.02) |
+| 256 | 0.11 / 0.06 (0.00) | 0.06 / 0.04 (0.00) | 0.07 / 0.06 (0.03) | 0.05 / 0.05 (0.01) |
+| 512 | training | training | 0.03 / 0.04 (0.00) | 0.06 / 0.04 (0.02) |
+| 128, from an ABC specialist | 0.11 / 0.04 (0.00) | 0.16 / 0.09 (0.00) | 0.07 / 0.08 (0.09) | 0.06 / 0.04 (0.02) |
+
+**Other measures by size** (DAgger s2, s3; RL s2, s3):
+
+| measure | 64 | 128 | 256 | 512 (RL) | curriculum |
+|---|---|---|---|---|---|
+| AB's 'now' in ABC's 'now' plane, over its own | 0.64, 0.66; 0.74, 1.26 | 0.78, 0.74; 0.97, 1.07 | 0.77, 0.79; 0.89, 0.80 | 1.04, 0.64 | 0.49, 0.47; 0.66, 1.23 |
+| R² split minus top | 0.00, −0.01; −0.05, −0.10 | −0.02, −0.03; −0.07, −0.16 | −0.04, −0.06; −0.16, −0.14 | −0.12, −0.13 | +0.01, +0.00; −0.05, −0.22 |
+| P(ABC) decoded 10 steps after t* | 0.55, 0.58; 0.29, 0.30 | 0.76, 0.72; 0.48, 0.50 | 0.83, 0.81; 0.59, 0.50 | 0.50, 0.51 | 0.77, 0.69; 0.51, 0.53 |
+| steps to C with the event axis out, over intact | 3.2, 6.1; 2.0, 2.9 | 3.1, 3.2; 3.0, 3.5 | 1.5, 1.6; 2.3, 3.1 | 2.7, 2.5 | 3.1, 1.7; 1.0, 5.2 |
+| lag gain over place, trained (untrained twin) | 0.22, 0.23 (0.13, 0.14); 0.09, 0.11 (0.10, 0.10) | 0.19, 0.22 (0.13, 0.14); 0.09, 0.08 (0.13, 0.13) | 0.15, 0.15 (0.15, 0.13); 0.06, 0.04 (0.14, 0.13) | 0.06, 0.08 (0.13, 0.14) | 0.21, 0.20 (0.14, 0.14); 0.05, 0.04 (0.10, 0.11) |
+| conveyor gain over place, trained (untrained) | 0.29, 0.29 (0.08, 0.08); 0.13, 0.17 (0.06, 0.07) | 0.25, 0.27 (0.08, 0.08); 0.14, 0.13 (0.07, 0.08) | 0.19, 0.19 (0.09, 0.07); 0.11, 0.08 (0.07, 0.07) | 0.10, 0.10 (0.07, 0.07) | 0.26, 0.25 (0.08, 0.08); 0.06, 0.12 (0.06, 0.06) |
+| place R², trained | 0.22, 0.22; 0.23, 0.18 | 0.19, 0.17; 0.19, 0.15 | 0.15, 0.15; 0.18, 0.15 | 0.14, 0.15 | 0.18, 0.18; 0.17, 0.20 |
+
+**Reading against the predictions of 23:05** (provisional: the 512-unit DAgger pair is training and the
+ablation stage is running; n = 2 per cell).
+- *Capacity frees a representation per period:* not supported. The task-structure-tuned fraction does not
+  rise with H; by the goals design it falls in DAgger (0.19 and 0.11 at 64 units to 0.11 and 0.06 at 256)
+  and stays at 0.03–0.09 in RL; by the poster's design it is 0.02–0.06 at every size, a tenth of the mice's
+  third. 'split' never beats 'top' (−0.16 to 0.00), the transfer stays at 0.64–1.07, the DAgger plane angles
+  at 20–25°. What does rise with H in DAgger is the persistence of the period after t* (0.55–0.58 at 64, 0.72–
+  0.76 at 128, 0.81–0.83 at 256) and the event axis matters less (the steps-to-C ratio 3.1–6.1 at 64–128,
+  1.5–1.6 at 256): the bigger DAgger nets hold the period longer and less through one axis, which is the
+  "precision" hypothesis, not a representation per period.
+- *The curriculum builds AB beside ABC:* partly, in DAgger. The two S3-pretrained DAgger nets read AB's 'now'
+  in ABC's 'now' plane at 0.47–0.49 of ABC's own, against 0.74–0.78 in the nets trained on both from the
+  start, and 'split' reaches 'top' (+0.00, +0.01 against −0.02, −0.03): a partly separate AB representation.
+  Their tuned fractions do not rise by the goals design (0.11, 0.16) and rise a little by the poster's (0.04,
+  0.09; the 0.09 is the highest of any net, n = 1). The lesion half of the prediction waits for the
+  mechanism results. In RL the curriculum hurts: both S3-pretrained RL nets fail AB (known legs 0.69, 0.73),
+  with the smallest lag and conveyor gains of any RL net.
+- *Performance:* RL fails AB at 64 units (0.65, 0.78) and in one 512-unit seed (0.73); DAgger passes at every
+  size (0.86–0.98).
+- *Lag code by size:* the trained lag and conveyor gains fall with H in both arms while the untrained twin's
+  stay at 0.10–0.15, so the DSR excess falls too and the DAgger 256-unit pair misses the 0.05 criterion (0.00,
+  0.02). Caveat before reading that as a weaker code: place R² falls the same way (0.22 at 64 units, 0.15 at
+  256–512), because pooled R² is a share of the variance and a bigger net spreads its variance over more
+  units; the per-unit gains and the lag-code decoding, which do not depend on the share, are the measures
+  to compare across sizes (open).
+- Single-unit disentanglement (0.29–0.44) and goal-progress tuning (0.53–0.75) do not move with size.
+
+### 2026-10-21 04:00: the ablation of task-structure-tuned units across sizes
+
+Job 3785953 (14 tasks, `--structure --ablation --tag v1`) completed by 03:37. Per net, the change in known
+legs on a shortest path (AB / ABC) when the goals-design tuned units are silenced, against silencing as many
+units matched by loading (`periods_structure_ablation_<run>_v1.json`, 'tuned units, known'):
+
+| net | tuned units | intact known AB / ABC | tuned units silenced | loading-matched units silenced |
+|---|---|---|---|---|
+| DAgger 64, s2 / s3 | 12 / 7 | 0.68, 0.74 / 0.75, 0.76 | −0.29, −0.26 / −0.16, −0.15 | −0.25, −0.36 / −0.32, −0.28 |
+| DAgger 128, s2 / s3 | 19 / 16 | 0.75, 0.77 / 0.72, 0.75 | −0.14, −0.18 / −0.08, −0.11 | −0.25, −0.28 / −0.24, −0.24 |
+| DAgger 256, s2 / s3 | 28 / 16 | 0.75, 0.78 / 0.80, 0.75 | −0.04, −0.09 / −0.01, −0.06 | −0.35, −0.34 / −0.19, −0.21 |
+| DAgger curriculum, s2 / s3 | 14 / 21 | 0.66, 0.75 / 0.68, 0.75 | −0.03, −0.04 / +0.06, −0.09 | −0.23, −0.37 / −0.32, −0.38 |
+| RL 64, s2 / s3 | 6 / 2 | 0.47, 0.59 / 0.54, 0.68 | +0.04, −0.09 / 0.00, −0.02 | −0.13, −0.22 / −0.25, −0.08 |
+| RL 128, s2 / s3 | 10 / 6 | 0.62, 0.72 / 0.61, 0.74 | −0.11, −0.05 / 0.00, −0.03 | −0.21, −0.20 / −0.02, −0.11 |
+| RL 256, s2 / s3 | 17 / 13 | 0.60, 0.75 / 0.60, 0.75 | −0.09, −0.05 / −0.02, −0.03 | −0.07, −0.09 / −0.08, −0.07 |
+| RL 512, s2 / s3 | 15 / 29 | 0.55, 0.71 / 0.61, 0.73 | −0.01, 0.00 / +0.05, −0.04 | −0.10, −0.08 / −0.14, −0.24 |
+| RL curriculum, s2 / s3 | 9 / 8 | 0.51, 0.60 / 0.60, 0.69 | −0.01, −0.08 / −0.03, +0.01 | −0.11, −0.13 / −0.05, −0.12 |
+
+(Intact values are on the slip recording, with 1/6 random moves, as in the 128-unit battery.) The 128-unit
+reading, "used but not a switch", holds at every size and after the curriculum: silencing the tuned units
+never costs more than silencing as many loading-matched units, except at 64 units in DAgger, where the two
+are alike (the tuned units are 7–12 of 64 and carry a comparable share of the loading). With size the tuned
+units matter less in DAgger, from a cost like the matched units' at 64 to a quarter of it at 256, and in the
+curriculum nets they are nearly free to silence (−0.03 to +0.06 in AB). Nothing here makes the tuned units
+a period switch in any net.
+
+### 2026-10-21 04:20: the lag code by size, per unit and by geometry
+
+The pooled-variance caveat of 03:40 checked with two measures that do not depend on the variance share: the
+per-unit R² gains (`lag_code_<run>_slip_P3_v1.npz`, `*_r2_units_*`) and the lag-geometry maps (a maze map per
+lag block at p < 0.0125 by Procrustes against shuffles, `lag_phase maps: p per block`), ABC period, GRU,
+level new:
+
+| net | units gaining > 0.02 from lag_phase, trained (untrained) | mean per-unit lag gain | units gaining from ego | mean per-unit ego gain | lag blocks with a maze map at p < 0.0125, trained (untrained) | ego blocks with a map |
+|---|---|---|---|---|---|---|
+| DAgger 64, s2 | 1.00 (0.86) | 0.221 (0.125) | 0.98 (0.80) | 0.299 (0.075) | 8 of 8 (2) | 3 of 3 (2) |
+| DAgger 64, s3 | 0.95 (0.81) | 0.223 (0.133) | 0.97 (0.70) | 0.296 (0.077) | 8 of 8 (3) | 3 of 3 (3) |
+| DAgger 128, s2 | 0.90 (0.87) | 0.181 (0.123) | 0.92 (0.80) | 0.234 (0.076) | 8 of 8 (3) | 3 of 3 (2) |
+| DAgger 128, s3 | 0.97 (0.88) | 0.198 (0.137) | 0.92 (0.80) | 0.245 (0.082) | 8 of 8 (2) | 3 of 3 (2) |
+| DAgger 256, s2 | 0.76 (0.89) | 0.105 (0.148) | 0.76 (0.78) | 0.131 (0.086) | 8 of 8 (2) | 3 of 3 (3) |
+| DAgger 256, s3 | 0.75 (0.82) | 0.105 (0.123) | 0.77 (0.70) | 0.137 (0.069) | 8 of 8 (3) | 3 of 3 (3) |
+| DAgger 128 curriculum, s2 | 0.95 (0.88) | 0.179 (0.135) | 0.94 (0.81) | 0.224 (0.081) | 8 of 8 (3) | 3 of 3 (2) |
+| DAgger 128 curriculum, s3 | 0.95 (0.88) | 0.165 (0.137) | 0.92 (0.80) | 0.210 (0.080) | 8 of 8 (3) | 3 of 3 (3) |
+| RL 64, s2 | 0.66 (0.86) | 0.068 (0.094) | 0.72 (0.75) | 0.100 (0.054) | 7 of 8 (6) | 3 of 3 (3) |
+| RL 64, s3 | 0.70 (0.80) | 0.087 (0.098) | 0.81 (0.73) | 0.149 (0.067) | 6 of 8 (3) | 3 of 3 (3) |
+| RL 128, s2 | 0.62 (0.84) | 0.060 (0.120) | 0.70 (0.78) | 0.110 (0.068) | 8 of 8 (4) | 3 of 3 (3) |
+| RL 128, s3 | 0.57 (0.87) | 0.058 (0.124) | 0.64 (0.81) | 0.100 (0.079) | 7 of 8 (3) | 1 of 3 (3) |
+| RL 256, s2 | 0.46 (0.89) | 0.037 (0.130) | 0.50 (0.75) | 0.063 (0.070) | 7 of 8 (3) | 2 of 3 (2) |
+| RL 256, s3 | 0.40 (0.80) | 0.017 (0.122) | 0.41 (0.68) | 0.034 (0.061) | 5 of 8 (3) | 2 of 3 (3) |
+| RL 512, s2 | 0.41 (0.84) | 0.029 (0.119) | 0.46 (0.76) | 0.049 (0.067) | 8 of 8 (4) | 2 of 3 (2) |
+| RL 512, s3 | 0.43 (0.85) | 0.034 (0.130) | 0.46 (0.71) | 0.050 (0.062) | 7 of 8 (2) | 3 of 3 (2) |
+| RL 128 curriculum, s2 | 0.50 (0.84) | 0.036 (0.096) | 0.57 (0.77) | 0.044 (0.057) | 8 of 8 (4) | 3 of 3 (3) |
+| RL 128 curriculum, s3 | 0.41 (0.88) | 0.014 (0.112) | 0.55 (0.75) | 0.078 (0.058) | 6 of 8 (3) | 1 of 3 (3) |
+
+The per-unit gains fall with size as the pooled ones do: the share of units carrying the lag code goes from
+0.95–1.00 at 64 units to 0.75–0.76 at 256 in DAgger and from 0.66–0.70 to 0.40–0.46 at 256–512 in RL, while
+the untrained twins stay at 0.80–0.89 (the input-driven trace reaches most units at any size); the mean gain
+per unit falls the same way, so that at 256 units DAgger's lag gain per unit (0.105) is below its twin's
+(0.12–0.15) and only its conveyor gain stays above (0.13 against 0.07–0.09), and in RL both are at or below
+the twin's from 128 units up. The geometry does not fall: every DAgger net has a maze map in all 8 lag blocks
+and all 3 conveyor blocks at every size (the twins 2–3 of 8), and the RL nets 5–8 of 8 and 1–3 of 3 at every
+size, though RL's twins reach 2–6 of 8 and make that test weak. Reading: the conveyor of goals and the lagged
+maps behind it are still there in the bigger DAgger nets, laid out as before, but occupy a smaller share of
+the units and of each unit's variance, as a code of fixed dimension embedded in a larger net would; "the
+same code spread thinner", not a different one. The DSR criterion's excess over the twin, which is pooled,
+therefore understates the bigger nets; the maps are the size-invariant part of the criterion.
+
+### 2026-10-21 04:35: the plane lesions by size and after the curriculum (stage B, AB episodes)
+
+From `periods_mechanism_<run>_v2.json`: the change in the shortest-path rate of the leg after a lesion of
+one of ABC's planes in an AB episode, at the end of the first lap (reward 2) and of the second (reward 4),
+against the mean of five random planes; DAgger GRUs, level new (95% intervals in the log's scratch table;
+every entry below is beyond its interval unless marked ≈ 0):
+
+| net | reward | 'now' | 'next' | 'next+1' | random |
+|---|---|---|---|---|---|
+| DAgger 64, s2 / s3 | 2 | −0.10 / −0.09 | −0.33 / −0.31 | −0.07 / −0.03 | −0.02 / −0.02 |
+| | 4 | −0.12 / −0.10 | −0.27 / −0.33 | −0.12 / −0.14 | −0.01 / −0.03 |
+| DAgger 128, s2 / s3 | 2 | −0.03 / −0.03 | −0.29 / −0.20 | ≈ 0 / ≈ 0 | −0.01 / −0.01 |
+| | 4 | −0.04 / −0.03 | −0.25 / −0.10 | −0.09 / −0.08 | −0.03 / +0.01 |
+| DAgger 256, s2 / s3 | 2 | ≈ 0 / ≈ 0 | −0.11 / −0.10 | ≈ 0 / ≈ 0 | −0.01 / −0.01 |
+| | 4 | −0.06 / −0.02 | −0.10 / −0.12 | −0.16 / −0.07 | −0.01 / −0.02 |
+| DAgger curriculum, s2 / s3 | 2 | −0.04 / −0.05 | −0.26 / −0.20 | ≈ 0 / −0.02 | −0.01 / −0.02 |
+| | 4 | −0.07 / −0.04 | ≈ 0 / −0.07 | −0.22 / −0.11 | +0.01 / −0.01 |
+
+The curriculum prediction's lesion half, that in the S3-pretrained nets a lesion of 'next+1' would not hurt AB
+because AB would be held beside ABC's conveyor, is contradicted. At the end of the first lap the curriculum
+nets look like the others: AB's next goal is read from 'next' (−0.26, −0.20) and 'next+1' is free. By the
+end of the second lap they have moved AB onto 'next+1': its lesion costs −0.22 and −0.11 while 'next' costs
+≈ 0 and −0.07, the reverse of the nets trained on both tasks from the start (−0.09, −0.08 against −0.25,
+−0.10). So the curriculum nets still hold AB in ABC's planes; what the lower AB-in-ABC transfer of stage A
+(0.47–0.49) reflects is AB sitting in a different slot of the same conveyor, two goals ahead, which in a
+two-goal loop is the current goal's prospective copy (handoff D2), not a representation of its own. With
+size the cost of any single-plane lesion shrinks, 'next' from −0.33 at 64 units to −0.10 at 256, as a
+2D lesion removes a smaller share of a code spread over more dimensions (log 04:20); the random planes stay
+at −0.01 to −0.04 everywhere. The RL nets and their curriculum pair behave like the RL 128-unit nets of §8.4
+(the lesions of 'now' and 'next' both cost 0.05–0.33, 'next+1' 0.00–0.15).
+
+### 2026-10-21 04:40: quick test suite on the day's code
+
+`pytest tests -m "not slow"`: 197 passed, 51 deselected, 14 min 48 s, on the code with the goal-progress
+amendments (components, elapsed cap 16, polar stretch and alignment, cross-task sheets), the results-table
+and collector changes and the figure fixes. The goal-progress gate's slow tests passed separately (9 of 9,
+03:30).
+
+### 2026-10-21 09:30: section B of the review on the code since 30048d5 (review postscript 4)
+
+User's question: had the full code review happened? It had, on 2026-10-19 against `30048d5`, with three result
+postscripts since; the 2,100 lines written after it (lag-code runner, goal-progress analysis and runner, size
+trainers and collector, figures, cluster scripts, tests) had passed their tests and gates but no rubric read.
+Done now: `docs/REVIEW_2026-10-19_fable.md`, Postscript 4, with 33 rows, two sub-readers (figures, collector and
+scripts; tests, with the planted gates re-run under monkeypatched bug classes) whose rows I verified at the line,
+five reproductions through the real code path (all as logged), and the fixes applied in the working tree.
+
+What moved: no logged number. One missing number restored (the LSTM nets' period persistence after t* in the
+size table: 0.51–0.77, blank before; table and figure redrawn 09:13). One cost explained (`--ablation` without
+`--structure` ran stage A: 28 stray `periods_*_v1` files for the 14 size nets, kept; the flag is now refused).
+One meaning narrowed: the DSR criterion's 'lag_code' and 'conveyor' verdicts do not separate a buffer of lagged
+positions from a conveyor of goals (the planted lag code passes 'conveyor' at +0.07 over place with ego's
+columns from `distinct_goal_ahead`; the planted conveyor passes 'lag_code' and 'dsr' at +0.16 / +0.19); the
+margin lag_phase − ego (+0.90 against −0.48 on the planted codes) is now in the criterion as
+`lag_phase_over_ego`, and the readings of 2026-10-19/20, which used the margins, stand. One omission logged
+late: the `MOVE_COLORS` rename of 2026-10-19 fixed `plot_vector_or_action`, whose figures saved before that
+date drew moves in the GLM's 5-colour list.
+
+Fixes (tests in brackets): the collector's guard; `choose_shown` for the polar rows, drawn apart [test]; the
+summary's panel c plots the t statistic; the size figure pales unfinished nets, counts the finished, relabels
+the open marker, drops the transfer ylim, offsets points in a fixed order [test]; polar sheets keep unvisited
+bins as gaps, print "max (smoothed)", label rows by the stored tuned count, take `squeeze=False` and σ from
+`SIGMA_DEG` [test]; the runners' stage flags exclude each other and `run_periods` refuses `--ablation`
+alone [test]; both result files checked before writing; `polar_only` saves figures first; the lag-code table
+survives a missing twin; `plain()` writes JSON without NaN [test]; `pass_table` filters before the budget;
+`rollout` writes a temp name and renames; `untrained_source()` [test on a tiny curriculum run]; the cluster
+scripts check every stage, order stage A first, use `afterok`, surface `make_runs` failures, and
+`train_array.sbatch` excludes enc1-node3 in its header; `covariates`' dead one-hot branch removed; the
+invariance groups documented as exact lengths (3-, 5- and 7-step legs, 6.5–8.1% of samples, in no group;
+methods 12). Tests: the same-twin assertion replaced by a weaker twin; a cap regression test (elapsed cells
+to 16 steps; no gain at the cap, a gain at 4); the polar-peak test on the signed half-step offset (median
++0.092); planted centres returned by `plant_progress`; docstring numbers refreshed; a by-period runner smoke
+with a JSON round-trip; the name helpers; the trainer tests with out_dirs and the RL H=64 run id asserted.
+Quick gates of the four touched test files: 33 passed (09:05). The slow planted gates and the full suite
+follow in the next entry.
+
+### 2026-10-21 09:50: the suites after the section-B fixes
+
+Full suite 248 passed (59 min; started 08:38 on the reviewed tree, the fixes landing under it from 09:00).
+On the fixed tree: quick suite 202 passed, 53 deselected (27 min); the slow planted gates of goal progress
+and the lag code 19 of 19. The cap regression test first failed on its "would have caught it" half, which
+asserted a mean gain over all units; measured, the old cap of 4 makes 29% of planted elapsed cells (tuned up
+to 16 steps) gain more than 0.01 R² from the online fraction and 21% from the realised one (max 0.052), and
+the current cap none (max 0.001); the test asserts those shares. Postscript 4's B1 carries the counts.
+
+### 2026-10-21 12:10: round 3, the 512-unit DAgger pair
+
+The pair finished (4e8 steps in 1,634 and 1,541 min of wall time over three 12 h rounds; the size grid is
+complete, 16 of 16). `size_round3.sh` (the copy started at 03:50, before the script was restructured)
+recorded both nets at 11:55–12:00 (twins within 0.00024) and submitted their battery at 12:00: 3786428
+(12 light tasks: stage A, mechanism, gating, lag code ×2, goal progress, 16 GB), 3786429 (event and structure,
+60 GB; done in 4–7 min) and 3786430 (the ablation, after it; done). At 512 units stage A took 2.6 min and the
+gating 5–7 min, so the gating of both nets finished before their stage A result existed (tasks 2 and 8 before
+0 and 6): the gating summaries' part that reads stage A's unit tuning is to be checked once the array ends,
+and the gating rerun under a new tag if it is missing. The goal-progress and lag-code tasks at 512 units run
+for 2–3 h; the final size table follows.
+
+### 2026-10-21 14:30: the size grid complete, 16 of 16; the final size reading
+
+Round 3's arrays completed by 14:25 (20 tasks; goal progress at 512 units 2 h). `run_size_trends --tag v2`:
+`data/results/size_trends_v2_2026-10-21_1426.json`, `figures/size_trends/2026-10-21_1426_size_trends_v2`;
+the aligned polar sheets of the pair are tagged v3a. The 512-unit DAgger pair (s2, s3) against the trend:
+
+| measure | DAgger 64 | 128 | 256 | 512 |
+|---|---|---|---|---|
+| AB / ABC known legs, last quarter | 0.86, 0.94 / 0.95, 0.96 | 0.95, 0.93 / 0.96, 0.94 | 0.95, 0.98 / 0.98, 0.96 | 0.94, 0.96 / 0.97, 0.97 |
+| task-structure-tuned, goals design (untrained) | 0.19, 0.11 (0.00) | 0.15, 0.13 (0.00) | 0.11, 0.06 (0.00) | 0.06, 0.05 (0.00, 0.01) |
+| task-structure-tuned, the poster's design | 0.03, 0.02 | 0.02, 0.03 | 0.06, 0.04 | 0.05, 0.04 |
+| AB's 'now' in ABC's 'now' plane, over its own | 0.64, 0.66 | 0.78, 0.74 | 0.77, 0.79 | 0.86, 0.77 |
+| R² split minus top | 0.00, −0.01 | −0.02, −0.03 | −0.04, −0.06 | −0.09, −0.10 |
+| angle between the 'now' planes | 25°, 20° | 20°, 19° | 21°, 22° | 23°, 22° |
+| P(ABC) decoded 10 steps after t* | 0.55, 0.58 | 0.76, 0.72 | 0.83, 0.81 | 0.81, 0.75 |
+| steps to C with the event axis out, over intact | 3.2, 6.1 | 3.1, 3.2 | 1.5, 1.6 | 1.09, 1.11 |
+| lag excess over the twin (DSR at 0.05) | 0.10, 0.09 | 0.07, 0.08 | 0.00, 0.02 | −0.03, −0.01 |
+| conveyor excess over the twin | 0.22, 0.21 | 0.17, 0.19 | 0.10, 0.11 | 0.07, 0.10 |
+| goal-progress tuned, 5 bins (untrained) | 0.70, 0.59 (0.66, 0.59) | 0.69, 0.66 (0.80, 0.74) | 0.70, 0.72 (0.80, 0.72) | 0.69, 0.68 (0.70, 0.76) |
+
+Final reading of extension 1, the hypotheses of 2026-10-20 23:05 against 16 nets. Capacity does not free a
+representation per period: with 2 nets per size, the goals-design structure-tuned fraction falls monotonically
+in DAgger from 0.19 / 0.11 at 64 units to 0.06 / 0.05 at 512, the poster's stays at 0.02–0.06 at every size,
+'split' never beats 'top' and the gap widens with size (−0.01 at 64 to −0.10 at 512), the AB-in-ABC transfer
+rises if anything (0.64 → 0.86) and the plane angles stay at 20–25°. What capacity changes is how the period is
+held: the bigger DAgger nets keep it longer after t* (0.55–0.58 → 0.75–0.83) and through no single axis (the
+event-axis ratio 3–6 at 64 units to 1.1 at 512, where projecting the axis out costs nothing), and they spread
+the same conveyor over more units (the lag and conveyor excess fall to 0 and 0.07–0.10 while the lag maps
+persist, log 04:20). The curriculum re-slots AB inside the same conveyor in DAgger and makes RL fail AB (log
+03:40, 04:35). The planted references of the structure stage are at 128 units for every size (open; at these
+fractions a size-matched chance line cannot change the conclusion). The gating summaries of the size nets were
+computed before their stage A result existed at 512 units (the gating task finished in 5–7 min, stage A after
+it), so their `synthesis` lacks stage A's tuning shares (checked below); gating is no measure of the size table.
+
+### 2026-10-21 14:45: the gating stage of 12 size and curriculum nets rerun after stage A
+
+Checked after round 3: the gating summary's `synthesis` takes stage A's unit tuning (`units_p`) only if the
+stage A result exists when the summary is written. In the size battery the two stages ran in one array, so
+for 12 of the 16 nets (every 256- and 512-unit net, the four curriculum nets and `dagger_C4_gru_Lnew_s3_h64`)
+the gating finished first and its `synthesis` lacks the 'period-tuned (offset, tuning)' entries; the four
+others and all 128-unit nets have them. Rerun as job 3788315 (`sbatch/runs_gating_v3b.txt`, `--gating --tag
+v3b`, 12 tasks, 16 GB): the v3b files are the complete gating summaries of those nets, their v3 files kept.
+The size table reads no gating measure, so nothing above changes; the generator and round-3 script now
+order gating after stage A (`--dependency=afterok`).

@@ -18,7 +18,8 @@ Inputs: place + reward (hers) for teacher/window/stateful; the RL input (+ previ
 for dagger. The goal-index one-hot is added in C2. total_steps counts network steps.
 
 Checkpoints, tests and resume work as in train_a2c (step 0, early points, then every
-eval_every). With --bptt > --rollout_len (teacher, stateful, dagger), updates still come every
+eval_every), as do --n_hidden (128 by default; the run id gets _h<H> otherwise, 2026-10-19) and
+--init_from, a curriculum started from a finished run's weights (run id _init<its condition>). With --bptt > --rollout_len (teacher, stateful, dagger), updates still come every
 rollout, but each reruns the last bptt steps from a stored state, as in train_a2c: the leaky cell
 replays the noise it drew, and older chunks rerun with weights one update newer.
 
@@ -37,7 +38,7 @@ from taskspace_rnns.maze_env import build_maze, MazeEnv, BeliefOracle
 from taskspace_rnns.tasks import CONDITIONS, make_task_set, sample_tasks
 from taskspace_rnns.agents import build_agent, input_size, make_input
 from taskspace_rnns.train_a2c import (save_checkpoint, eval_schedule, next_point, rng_states, restore_rngs,
-                                     latest_checkpoint, load_history_rows)
+                                     latest_checkpoint, load_history_rows, init_weights, init_suffix)
 from taskspace_rnns.evaluate import GATE_ACCURACY
 from taskspace_rnns.utils import return_paths
 
@@ -316,7 +317,9 @@ def train(args, out_dir=None, force_window=False):
     task_set = make_task_set(maze, cond['periods'], args.level)
     goal_input_size = max(cond['periods']) if cond['goal_input'] else 0
     n_in = input_size(maze, goal_input_size, prev_action=args.objective == 'dagger')
-    agent = build_agent(args.cell, n_in, HEAD[args.objective])
+    agent = build_agent(args.cell, n_in, HEAD[args.objective], args.n_hidden)
+    if args.init_from:
+        init_weights(agent, args.init_from)
     if args.bptt % args.rollout_len:
         raise ValueError('bptt must be a multiple of rollout_len')
     if args.objective == 'window' and args.bptt != args.rollout_len:
@@ -376,8 +379,10 @@ def train(args, out_dir=None, force_window=False):
 
 def run_id(args):
     rid = f'{args.objective}_{args.condition}_{args.cell}_L{args.level}_s{args.seed}'
+    rid += f'_h{args.n_hidden}' if args.n_hidden != 128 else ''
     rid += f'_bptt{args.bptt}' if args.bptt != args.rollout_len else ''
-    return rid + (f'_l2-{args.activity_l2:g}' if args.activity_l2 else '')
+    rid += f'_l2-{args.activity_l2:g}' if args.activity_l2 else ''
+    return rid + init_suffix(args)
 
 
 def parse_args(argv=None):
@@ -393,6 +398,7 @@ def parse_args(argv=None):
     parser.add_argument('--rollout_len', type=int, default=32)
     parser.add_argument('--bptt', type=int, default=None,
                         help='backprop window in steps, a multiple of rollout_len (default: rollout_len)')
+    parser.add_argument('--n_hidden', type=int, default=128)
     parser.add_argument('--lr', type=float, default=3e-4)
     parser.add_argument('--grad_clip', type=float, default=0.5)
     parser.add_argument('--activity_l2', type=float, default=0.0)
@@ -405,6 +411,9 @@ def parse_args(argv=None):
     parser.add_argument('--out_dir', default=None)
     parser.add_argument('--resume', action='store_true',
                         help='continue from the latest checkpoint in out_dir; a finished run exits')
+    parser.add_argument('--init_from', default=None,
+                        help="a finished run's folder whose weights start this run (a curriculum); "
+                             "same cell, size, input and heads; the run id gets _init<its condition>")
     args = parser.parse_args(argv)
     args.bptt = args.bptt or args.rollout_len
     return args

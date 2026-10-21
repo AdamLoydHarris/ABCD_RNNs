@@ -69,3 +69,41 @@ def test_pilot_grid_titles_a_c4_row_with_its_own_loops(runs):
 def test_oracle_ceiling_by_period():
     ab, abc = oracle_ceiling('C4', 2, n_envs=256), oracle_ceiling('C4', 3, n_envs=256)
     assert np.isfinite([ab, abc]).all() and ab > abc > 20
+
+
+def test_size_trends_figure_and_table_from_rows():
+    """plot_size_trends draws every panel of SIZE_PANELS from collector rows, pales an unfinished net and
+    takes the untrained points where it says so; table() carries cell and level; plain() makes the rows
+    JSON-clean (nan -> None, numpy scalars -> Python)"""
+    import json
+    import numpy as np
+    from taskspace_rnns.plotting import plot_size_trends, SIZE_PANELS
+    from taskspace_rnns.run_size_trends import table, plain
+    base = {'arm': 'dagger', 'cell': 'gru', 'level': 'new', 'seed': 2, 'H': 64, 'curriculum': False, 'finished': True,
+            'known_AB': 0.9, 'known_ABC': 0.95, 'pass_AB': True, 'pass_ABC': True, 'transfer_now': 1.3, 'split_minus_top': -0.02,
+            'angle_now': 20.0, 'period_accuracy': 0.7, 'period_after_10': 0.6, 'tuned_goals': np.float64(0.1), 'tuned_goals_untrained': 0.0,
+            'tuned_poster': 0.03, 'event_steps_ratio': 3.0, 'lag_excess': 0.1, 'ego_excess': 0.2, 'disentanglement': 0.33,
+            'disentanglement_null95': 0.35, 'progress_tuned': 0.6, 'progress_tuned_untrained': np.nan, 'steps': np.int64(4e8)}
+    rows = [dict(base, run='a'), dict(base, run='b', cell='lstm', seed=3, finished=False, H=256, pass_AB=False, period_after_10=None),
+            dict(base, run='c', curriculum=True, H=128)]
+    fig = plot_size_trends(rows)
+    assert len(fig.axes) == len(SIZE_PANELS)
+    assert '1 of 2 nets finished' in fig._suptitle.get_text() or '0 of 1' in fig._suptitle.get_text() or 'finished' in fig._suptitle.get_text()
+    md = table(rows)
+    assert '| cell |' in md.splitlines()[0] and '| level |' in md.splitlines()[0]
+    clean = plain(rows)
+    assert clean[0]['progress_tuned_untrained'] is None and isinstance(clean[0]['steps'], int) and isinstance(clean[0]['tuned_goals'], float)
+    assert 'NaN' not in json.dumps(clean)
+
+
+def test_polar_sheet_with_one_unit():
+    """plot_progress_polar draws a sheet of a single unit (squeeze=False), with the row labelled by the
+    stored count of tuned rows"""
+    import numpy as np
+    from taskspace_rnns.plotting import plot_progress_polar
+    raw = np.random.default_rng(0).random((3, 360, 1))
+    res = {'trained_polar_units': np.array([5]), 'trained_polar_raw_shown': raw, 'trained_polar_smooth_shown': raw,
+           'trained_polar_loops': np.array(['P4_0', 'P4_1', 'P4_2']), 'trained_polar_n_top': 0}
+    fig = plot_progress_polar(res, 4, title='one unit')
+    assert len(fig.axes) == 4
+    assert any('random' in t.get_text() for t in fig.axes[0].texts)

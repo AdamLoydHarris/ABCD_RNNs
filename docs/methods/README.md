@@ -20,10 +20,11 @@ each design change.
 | [05_recordings.md](05_recordings.md) | recording activity on held-out loops, policies, task variables per step | used |
 | [06_rank_subspaces.md](06_rank_subspaces.md) | goal-rank subspaces after Xie et al. 2022: geometry, maps, decoders, controls | used |
 | [07_animations.md](07_animations.md) | milestone animations; behaviour beside the rank subspaces | used |
-| [08_other_readouts.md](08_other_readouts.md) | lag code, belt shift, item-27 readouts, V5 anchoring | built |
+| [08_other_readouts.md](08_other_readouts.md) | lag code, belt shift, item-27 readouts, V5 anchoring | built; the lag code and belt shift have a runner since 2026-10-19 (`run_lag_code.py`, with `lag_geometry` and `dsr_criterion`), results to follow |
 | [09_connectivity.md](09_connectivity.md) | the network's step in the goal-rank basis: Jacobian blocks, what the place writes, the GRU's gates, location vs vector to the goal, single-unit wiring | used |
 | [10_mechanism.md](10_mechanism.md) | how the conveyor is read (policy readout), kept (what moves 'now' between rewards), learned (weights against the untrained net) and needed (lesions) | used |
-| [11_mixed_periods.md](11_mixed_periods.md) | two loop lengths in one net (ABC/AB): frames on training loops, each period's goals read in the other's planes, decoders and models across periods, the period code and period-tuned units, what a reward writes by period; the mechanism by period (Jacobians in maze coordinates, readout, lesions) | used (stages A and B) |
+| [11_mixed_periods.md](11_mixed_periods.md) | two loop lengths in one net (ABC/AB): frames on training loops, each period's goals read in the other's planes, decoders and models across periods, the period code and period-tuned units, what a reward writes by period; the mechanism by period (Jacobians in maze coordinates, readout, lesions); stage C, the gating analysis and the task-structure GLM | used (stages A, B, C, gating, task structure) |
+| [12_goal_progress.md](12_goal_progress.md) | goal-progress cells: the thesis's GLM, nested models against elapsed and remaining steps, invariance across leg lengths and nodes, the population code, polar maps | built |
 
 ## How each file is arranged
 

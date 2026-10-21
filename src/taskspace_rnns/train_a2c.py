@@ -29,6 +29,7 @@ from taskspace_rnns.maze_env import build_maze, MazeEnv
 from taskspace_rnns.tasks import CONDITIONS, make_task_set, sample_tasks
 from taskspace_rnns.agents import build_agent, input_size, make_input
 from taskspace_rnns.evaluate import run_episodes, score_agent, oracle_reward_per_100
+from taskspace_rnns import utils
 from taskspace_rnns.utils import return_paths
 
 
@@ -134,6 +135,8 @@ def train(args, out_dir=None, force_window=False):
 
     device = torch.device(args.device)
     agent = build_agent(args.cell, input_size(maze, goal_input_size), 'rl', args.n_hidden).to(device)
+    if args.init_from:
+        init_weights(agent, args.init_from)
     if args.bptt % args.rollout_len:
         raise ValueError('bptt must be a multiple of rollout_len')
     windowed = force_window or args.bptt > args.rollout_len
@@ -297,11 +300,34 @@ def load_history_rows(out_dir, up_to_steps):
     return [r for r in rows if r['steps'] <= up_to_steps]
 
 
+def init_weights(agent, run_dir):
+    """Start from a finished run's weights (a curriculum, e.g. ABC alone and then ABC/AB: --init_from).
+    The cell, its size, the input and the heads must match; the optimiser and the step count start
+    fresh, so the step-0 test records what the source net does on the new condition."""
+    source = torch.load(utils.run_dir(run_dir) / 'model.pt', weights_only=False)['state_dict']
+    shapes = {k: tuple(v.shape) for k, v in agent.state_dict().items()}
+    theirs = {k: tuple(v.shape) for k, v in source.items()}
+    if shapes != theirs:
+        bad = sorted(k for k in shapes | theirs if shapes.get(k) != theirs.get(k))
+        raise ValueError(f'{run_dir} does not fit this net; mismatched: {bad}')
+    agent.load_state_dict(source)
+
+
+def init_suffix(args):
+    """'_init<condition>' of the run whose weights start this one, from its folder name
+    (trained_models/rl_S3_gru_Lnew_s2_bptt64 -> '_initS3'); '' without --init_from"""
+    if not getattr(args, 'init_from', None):
+        return ''
+    parts = Path(args.init_from).name.split('_')
+    return f"_init{parts[1] if len(parts) > 1 else parts[0]}"
+
+
 def run_id(args):
     rid = f'rl_{args.condition}_{args.cell}_L{args.level}_s{args.seed}'
     rid += f'_h{args.n_hidden}' if args.n_hidden != 128 else ''
     rid += f'_bptt{args.bptt}' if args.bptt != args.rollout_len else ''
-    return rid + (f'_l2-{args.activity_l2:g}' if args.activity_l2 else '')
+    rid += f'_l2-{args.activity_l2:g}' if args.activity_l2 else ''
+    return rid + init_suffix(args)
 
 
 def parse_args(argv=None):
@@ -336,6 +362,9 @@ def parse_args(argv=None):
     parser.add_argument('--out_dir', default=None, help='default: trained_models/<run id>')
     parser.add_argument('--resume', action='store_true',
                         help='continue from the latest checkpoint in out_dir; a finished run exits')
+    parser.add_argument('--init_from', default=None,
+                        help="a finished run's folder whose weights start this run (a curriculum); "
+                             "same cell, size, input and heads; the run id gets _init<its condition>")
     args = parser.parse_args(argv)
     args.bptt = args.bptt or args.rollout_len
     return args

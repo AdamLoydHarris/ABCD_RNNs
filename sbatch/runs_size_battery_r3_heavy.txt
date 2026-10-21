@@ -1,0 +1,4 @@
+run_periods trained_models/dagger_C4_gru_Lnew_s2_h512_bptt64 --event --tag v3
+run_periods trained_models/dagger_C4_gru_Lnew_s2_h512_bptt64 --structure --tag v2
+run_periods trained_models/dagger_C4_gru_Lnew_s3_h512_bptt64 --event --tag v3
+run_periods trained_models/dagger_C4_gru_Lnew_s3_h512_bptt64 --structure --tag v2

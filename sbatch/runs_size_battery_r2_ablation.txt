@@ -1,0 +1,4 @@
+run_periods trained_models/dagger_C4_gru_Lnew_s2_h256_bptt64 --ablation --tag v1
+run_periods trained_models/dagger_C4_gru_Lnew_s3_h256_bptt64 --ablation --tag v1
+run_periods trained_models/dagger_C4_gru_Lnew_s2_bptt64_initS3 --ablation --tag v1
+run_periods trained_models/dagger_C4_gru_Lnew_s3_bptt64_initS3 --ablation --tag v1
