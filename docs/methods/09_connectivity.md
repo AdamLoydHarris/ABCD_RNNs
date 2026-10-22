@@ -176,6 +176,18 @@ step is rewritten in them. A conveyor belt of goals predicts:
   - A plane holding the goal's location gives a ratio near 0.
   - A plane fitted with a tilt picks up some place even when it holds a location; see the
     synthetic checks for how much.
+- **Which steps, and what is held out.** Added 2026-10-22.
+  - The reading includes the step whose input carries the reward. The plane fits include it too, for 'now', next and
+    next+1: it is phase 0, inside the early third. That step is mid-rewrite. [13](13_rsa.md) gives the reasons, the
+    table of which steps each analysis uses, and a plane-free test.
+  - The planes are fitted on the same recording that the regression reads; no loops are held out.
+  - The Opus review's checks OC18 and OC21, in `data/review_checks_opus_2026-10-21/`, measured both effects on the
+    4 RL GRUs:
+
+    | change | 'now' | the other planes |
+    |---|---|---|
+    | that step dropped from the fit and the reading | ratio 0.92–1.14, cos ≥ +0.97 | the place terms of next and next+1 shrink: 0.42–1.01 → 0.13–0.82 and 0.34–0.68 → 0.20–0.56 |
+    | planes fitted on held-out loop halves, 10 fits | unchanged: medians 0.93–1.06 | next and next+1 keep their medians but widen; next+2 and every untrained twin's planes change sign between splits |
 
 ### Single units
 

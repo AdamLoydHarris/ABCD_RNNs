@@ -139,3 +139,45 @@ so you can see how much of each map comes from place.
 The networks' own place code is itself a maze map, so a place part can look as clean as a genuine
 goal map. That is why this page, not the place-code reference in the summary figures' titles, is
 the test of whether a place-kept map is more than place.
+
+## The comparison pages (2026-10-22)
+
+Made by `run_rank_subspaces.py --compare` from saved results. Every net is shown beside its
+untrained twin: the same net at step 0, driven by the same inputs. Any network that is driven by
+its inputs keeps a fading trace of recent places, so the twin shows what that trace alone lays out.
+
+**Size on these pages.**
+- Untrained nets are 4–17 times quieter than trained ones, so maps are drawn relative to each
+  recording's own activity, on one scale for the page.
+- **size** is a rank's node vectors over the root of the recording's total variance: after place,
+  or of the activity with place kept.
+- size² / 9 is the share of that variance the rank's goal carries. Size 1 is about 11%; size 0.15
+  is 0.25%.
+- A drawn map is only its plane's part, so it is drawn at size × √(share in 2 dims). A one-hot code,
+  with about a third of itself in the plane, is drawn at about 0.6 of its size.
+
+**`<date>_compare_<arm>_mid_place_<removed|kept>`: one page per arm.**
+- **Layout.** Two rows per net: the net, then its twin, pale. The columns are now, next, next+1 and
+  next+2, then the first-angle matrix with the split-half floor on its diagonal.
+- **Under each map:**
+  - disparity and p;
+  - "2 dims", the share of the rank's node vectors in its plane: about 0.7–0.99 for a map, 0.25 for
+    a one-hot of 9 nodes;
+  - "decoded", the logistic decoder on held-out loops: place removed, or raw activity with place
+    kept.
+  - With place kept, a third line gives the map a code of place alone makes on the same steps.
+- **What learning added** is what the net row has and the twin row lacks.
+- **A tiny twin map can still pass p.** The twins' 'next' is small and distorted, yet passes the
+  map test in 7 of 12. Read 'next' from its decoding and size.
+
+**`<date>_compare_arms_mid_place_<removed|kept>`: the four net types on one page.**
+- **Top.** One row per arm, its GRU s2: RL, DAgger, the stateful observer and the window observer.
+- **Bottom.** Four panels by rank, every net filled and its twin open, coloured by arm:
+  - the decoder, with chance dashed;
+  - the share in 2 dims, with a one-hot dashed;
+  - the smallest angle to another rank's plane;
+  - the size.
+- **The two observer arms share one twin per cell and seed**, so their open dots coincide.
+- **How to read it.** A rank learned beyond the input trace sits well above its twin in the decoder
+  and in size, and apart from the other ranks in angle. On these nets that is 'now', 'next' and
+  next+1 in every arm. next+2, the goal just left, sits on top of its twin.

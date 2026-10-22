@@ -1,6 +1,6 @@
 # 6. Goal-rank subspaces
 
-**Status:** used.
+**Status:** used. Against the untrained twin, in every arm, since 2026-10-22.
 
 Method after Xie et al. 2022 (Science 375:632, and its supplement), with ranks egocentric in task
 space. How to read the figures: [`../RANK_SUBSPACE_FIGURES.md`](../RANK_SUBSPACE_FIGURES.md).
@@ -68,6 +68,15 @@ different thirds of each leg.
   $\beta_k$, the rows of $V_k$ (2 × N).
 - **Node maps.** Each rank's node map is $\kappa_k = \beta_k V_k^\top$ (9 × 2). The spectrum of
   $\beta_k$ gives the variance explained per component.
+- **Share in 2 dims.** This is the pages' "2 dims": the share of the rank's node-vector variance
+  that lies in its plane,
+
+  $$\frac{s_1^2 + s_2^2}{\sum_i s_i^2},$$
+
+  with $s_i$ the singular values of $\beta_k$.
+  - Nine centred one-hot vectors span 8 equal dimensions, so a one-hot code gives 2/8 = 0.25.
+  - A planted maze map gives 0.99.
+  - In the 12-panel figures it is the variance-explained curve at 2.
 
 ### Geometry between ranks
 
@@ -170,6 +179,48 @@ different thirds of each leg.
 | logistic | $C = 1$, tol 1e-3, max 500 iterations |
 | bottleneck | $\gamma = 20$, $\rho = 0.1$, Adam 1e-3, batches 256 / 512 / 1,024 × 30 / 15 / 15 epochs, 10 per fold |
 
+### Against the untrained twin, and across arms (2026-10-22)
+
+**The twin.**
+- Every recording is run a second time as its untrained twin: the run's step-0 checkpoint, driven
+  with the inputs the trained net saw (`rollout.py --untrained`, [05](05_recordings.md)).
+- Behaviour, samples and inputs are identical; only the weights differ.
+- The stateful and window nets of a cell and seed share their step-0 weights and inputs. Their
+  twins are therefore one recording, to float16 precision.
+
+**Scale.**
+- A twin's activity is 3.8–17 times smaller than its net's in root total variance, and 4.7–34 times
+  smaller after place.
+- So node vectors are compared relative to each recording's own activity:
+
+  $$\text{size}_k = \frac{\lVert \beta_k \rVert_F}{\sqrt{\sum_i \operatorname{Var}(\tilde h_i)}},$$
+
+  with $\tilde h$ the place-removed activity, or the centred activity with place kept, over the
+  window's samples (`run_rank_subspaces.activity_norm`).
+- $\text{size}_k^2 / 9$ is the share of that variance carried by rank $k$'s goal, when the goals
+  are spread evenly over the nodes. It is within 0.01 of the measured share on 3 recordings (log
+  2026-10-22).
+
+**What counts as learned.**
+- A rank is learned beyond the twin when two things both exceed the twin's:
+  - its place-removed decoder;
+  - its smallest first angle to another rank.
+- A map counts only where the twin has none.
+- The map test is weak on small codes. It passes small, distorted layouts: the twins' 'next',
+  decoded at 0.14–0.22 with size 0.13–0.18, passes p ≤ 0.0125 in 7 of 12. So 'next' is read from
+  decoding and size.
+- The bottleneck's shared $M$ fits the maze in every twin, so it does not tell learned from
+  inherited structure.
+
+**Pages.**
+- `--compare` draws several rollouts from saved results, each beside its twin. Each map is drawn
+  at size × √(share in 2 dims), relative to its recording's activity, on one scale per page
+  (`plotting.plot_rank_maps_by_net`).
+- `--compare --by_arm` puts the arms on one page (`plotting.plot_rank_by_arm`):
+  - each arm's first net as maps;
+  - the decoder, the share in 2 dims, the smallest angle and the size, by rank, for every net and
+    twin.
+
 ## Synthetic checks
 
 Behaviour is real: the belief oracle with 1/6 random moves on 40 held-out loops × 4 episodes.
@@ -222,5 +273,13 @@ Real-network caveat, for interpretation:
   `participation_ratio`.
 - `src/taskspace_rnns/run_rank_subspaces.py`: one rollout → `data/results/` and a figure.
   - Options: `--window early|mid|late`, `--keep_place`; `--grid` draws the maps-by-window page.
-  - Batch: `sbatch/rank_subspaces.sbatch`, with `RANK_ARGS` for the options.
-- `src/taskspace_rnns/plotting.py`: `plot_rank_subspaces`, `plot_rank_maps_by_window`.
+  - `--compare` with several rollouts draws their saved results beside their twins: `compare_pairs`,
+    with `activity_norm`. Add `--by_arm` for the arms page and `--name` for the figure name.
+  - Batch: `sbatch/rank_subspaces.sbatch`, with `RANK_ARGS` for the options. For many recordings:
+    a runs file through `sbatch/train_array.sbatch`, e.g. `sbatch/runs_rank_subspaces_arms_v1.txt`.
+- `src/taskspace_rnns/plotting.py`:
+  - `plot_rank_subspaces`, `plot_rank_maps_by_window`;
+  - `plot_rank_maps_by_net`, `plot_rank_by_arm`, `rank_size`, `rank_page_notes`.
+- The pages' smoke tests: `tests/test_rank_subspaces.py::test_page_by_net_shows_each_rows_numbers` and
+  `::test_page_by_arm_shows_each_arm`. They draw a planted conveyor beside a planted place code and
+  check that each page shows its rows' own numbers.

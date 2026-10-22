@@ -22,6 +22,9 @@ Leg windows and place kept (2026-10-02, evening). With place kept, the spatial c
 every rank in every window, but so does place alone at the rank it predicts: 'now' late in a leg
 (p 0.002). Place-kept results therefore carry that place-code map as their reference. With place
 removed mid-leg, the conveyor keeps all four maps (disparity 0.00) and place alone makes none.
+
+The page of nets beside their twins (plotting.plot_rank_maps_by_net, 2026-10-22) shows each row's own
+numbers, with the twin drawn pale.
 """
 import numpy as np
 import pytest
@@ -192,6 +195,54 @@ def test_bottleneck_on_raw_activity(behaviour, codes):
     out = R.decode_bottleneck(dict(record, h=codes['spatial']), maze, mask, n_folds=3, n_ensemble=1,
                               remove_place=False)
     assert out['accuracy'].min() > 0.2, out['accuracy']
+
+
+# ── the page of nets beside their twins ───────────────────────────────────────
+def page_results(record, maze, mask, h):
+    """What plot_rank_maps_by_net reads from run_rank_subspaces' results, for one planted code"""
+    r = dict(record, h=h)
+    g = R.rank_geometry(r, maze, mask)
+    maps = [R.map_procrustes(g['kappa'][k], maze, n_perm=200, seed=k) for k in range(4)]
+    split_angle, _ = R.split_half_control(r, maze, mask, n_splits=2)
+    return {'window': 'late', 'remove_place': True, 'n_samples': int(mask.sum()),
+            'n_loops': len(np.unique(record['loop_id'])), 'n_episodes': record['reward'].shape[1],
+            'angle': g['angle'], 'split_angle': split_angle,
+            'explained': np.array([g['explained'][k] for k in range(4)]),
+            'map_aligned': np.array([m['aligned'] for m in maps]),
+            'map_scale': np.array([np.linalg.norm(g['kappa'][k] - g['kappa'][k].mean(0)) for k in range(4)]),
+            'map_disparity': np.array([m['disparity'] for m in maps]), 'map_p': np.array([m['p'] for m in maps]),
+            'logistic_residual_accuracy': np.array([0.9, 0.8, 0.7, 0.6])}
+
+
+def test_page_by_net_shows_each_rows_numbers(behaviour, codes):
+    from taskspace_rnns.plotting import plot_rank_maps_by_net
+    record, maze, mask = behaviour
+    net, twin = (page_results(record, maze, mask, codes[c]) for c in ('spatial', 'place'))
+    fig = plot_rank_maps_by_net([('planted conveyor', net, twin)], maze, title='test')
+    axes = np.array(fig.axes).reshape(2, 5)
+    for row, res, alpha in zip(axes, (net, twin), (1.0, 0.45)):
+        for k in range(4):
+            title = row[k].get_title()
+            assert f"disparity {res['map_disparity'][k]:.2f}, p {res['map_p'][k]:.2g}" in title, title
+            assert f"2 dims {res['explained'][k][:2].sum():.2f}" in title, title
+            assert row[k].collections[0].get_alpha() == alpha
+        assert f"{res['n_samples']:,} samples" in row[0].get_ylabel()
+    assert max(net['map_p']) < MAP_P and min(twin['map_p']) > MAP_P     # the page shows a map and none
+
+
+def test_page_by_arm_shows_each_arm(behaviour, codes):
+    """One map row per arm, its first net's, then the four measures by rank over every net and twin"""
+    from taskspace_rnns.plotting import plot_rank_by_arm
+    record, maze, mask = behaviour
+    net, twin = (page_results(record, maze, mask, codes[c]) for c in ('spatial', 'place'))
+    pairs = [('first rl', net, twin), ('second rl', twin, twin), ('first window', twin, net)]
+    fig = plot_rank_by_arm(pairs, ['rl', 'rl', 'window'], maze, title='test')
+    assert len(fig.axes) == 2 * 4 + 4
+    for row, res, name in ((0, net, 'first rl'), (1, twin, 'first window')):
+        assert name in fig.axes[4 * row].get_ylabel()
+        for k in range(4):
+            assert f"disparity {res['map_disparity'][k]:.2f}" in fig.axes[4 * row + k].get_title()
+    assert len(fig.axes[8].lines) == 2 * 3 + 1          # decoded: a net and a twin per pair, and chance
 
 
 # ── projecting new activity (the rank-subspace animation) ─────────────────────

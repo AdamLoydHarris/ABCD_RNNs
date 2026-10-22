@@ -65,6 +65,39 @@ running as a pilot (2026-10-12):
 - **Energy factor** (not run). An optional term $\beta\,\overline{h_t^2}$ adds an activity
   penalty, for the planned energy factor. $\beta = 0$ in every run so far.
 
+### What a corridor step does in training
+
+Added 2026-10-22. One step moves the agent one place, from a node onto a corridor and from the corridor onto the next
+node. So every other step is on a corridor.
+
+**What happens on the step:**
+
+| what | where |
+|---|---|
+| the net runs as on any step: it reads the input, updates $h_t$, and outputs policy logits and a value | — |
+| an action is even sampled from the policy | [`train_a2c.py:219`](../../src/taskspace_rnns/train_a2c.py#L219) |
+| the environment replaces it with the heading the agent entered on, so the agent can neither stop nor turn back | [`maze_env.py:119`](../../src/taskspace_rnns/maze_env.py#L119) |
+| that heading is what `env.step` returns, what a recording stores as `action`, and what the next step's input gives as the previous move | [`maze_env.py:129`](../../src/taskspace_rnns/maze_env.py#L129) |
+| in recordings a slip replaces 1 action in 6 before `env.step`; on a corridor the environment overrides the slip too, so slips act only at nodes | [`evaluate.py:83-84`](../../src/taskspace_rnns/evaluate.py#L83-L84), [05](05_recordings.md) |
+
+**What the loss takes from it:**
+
+| term | corridor steps | where |
+|---|---|---|
+| policy gradient | no: weighted by the node mask | [`train_a2c.py:50-53`](../../src/taskspace_rnns/train_a2c.py#L50-L53) |
+| entropy bonus | no | [`:55`](../../src/taskspace_rnns/train_a2c.py#L55) |
+| normalisation of the advantages | node steps only | [`:51`](../../src/taskspace_rnns/train_a2c.py#L51) |
+| the GAE recursion | yes, through every step. A node choice's advantage includes the next corridor step's TD error. The reward always arrives on a corridor step, the forced move onto the goal, and reaches the choice through the recursion | [`:44-48`](../../src/taskspace_rnns/train_a2c.py#L44-L48) |
+| value loss | yes, every step | [`:54`](../../src/taskspace_rnns/train_a2c.py#L54) |
+| backprop through time | yes: corridor states are in the graph, so gradients from node choices and from the critic flow through them | — |
+
+So a corridor state is trained as a state, by the critic and the recurrence, and never as a choice. Nothing trains the
+policy's output on a corridor, and any reading of it there means nothing.
+
+In the supervised arms, DAgger's teacher loss is likewise taken at nodes only, at
+[`train_supervised.py:148-149`](../../src/taskspace_rnns/train_supervised.py#L148-L149). The observers' next-goal
+objective uses every step.
+
 ### Windowed backprop
 
 With a window of $k$ steps, a multiple of 32 greater than 32 (`--bptt`; 64 in the pilot), updates

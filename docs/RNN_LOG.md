@@ -3213,3 +3213,427 @@ others and all 128-unit nets have them. Rerun as job 3788315 (`sbatch/runs_gatin
 v3b`, 12 tasks, 16 GB): the v3b files are the complete gating summaries of those nets, their v3 files kept.
 The size table reads no gating measure, so nothing above changes; the generator and round-3 script now
 order gating after stage A (`--dependency=afterok`).
+
+### 2026-10-21 14:50: the gating rerun done
+
+Job 3788315 completed at 14:39: 12 of 12 v3b gating summaries carry stage A's tuning entries. No cluster job
+of the project is left in the queue; the size grid, the goal-progress battery and the review's section-B pass
+are all in.
+
+## 2026-10-22 — RSA of goal-relative codes: 'now' without a plane, the other planes, and the goal before
+
+**Why.** Adam asked three questions on 2026-10-21 and 2026-10-22, after the Opus review:
+- "can we do an RSA? seems like the perfect test for this no?";
+- how do we know the non-now planes hold no vector?
+- is the 'now' vector an artefact of how place was removed?
+
+The plan is `~/.claude/plans/graceful-cuddling-sprout.md`. Adam chose a repo analysis plus a postscript to the Opus
+review.
+
+**What the test is.** Cross-validated distances between condition means, on held-out loop halves, with no plane fitted
+and no place removed. A condition is a goal, a place and the previous move. For four conditions,
+(g, o), (g', o), (g, o') and (g', o') with g' − g = o' − o, the interaction
+J = (goal moved + origin moved − both moved) / 2 is 0 for codes of the goal and the origin in separate dimensions.
+For a vector code it is the vector's squared step.
+
+The share s = ΣJ / Σ goal moved reads:
+
+| s | meaning |
+|---|---|
+| 1 | the goal's code is all goal minus origin |
+| 0 | none of it is |
+| −1 | goal plus origin |
+
+The test runs for every rank, from two origins: the place, and the goal before. Methods: [13](methods/13_rsa.md).
+
+**Built.**
+
+| piece | where |
+|---|---|
+| the analysis | `analysis/rsa.py` |
+| the runner | `run_rsa.py` |
+| the figure | `plotting.plot_rsa` |
+| planted references | `synthetic.plant_rank_code(..., relative=, saturate=)` and `synthetic.plant_trace`; additive, and every existing planted code is byte-identical |
+| the gate | `tests/test_rsa.py`: 13 passed in 50 s |
+| methods | 13; additions to [03](methods/03_training.md), on what a corridor step does in training, and to [09](methods/09_connectivity.md), on which steps the vector test uses and what is held out |
+
+**The verdict and its controls,** each forced by a planted gate:
+
+| control | why |
+|---|---|
+| a planted floor: 20 location codes on the net's own behaviour, the place code's gain matched to the net's origin-moved over goal-moved ratio, 0.15–0.45 here. s must beat all 20, 1 in 21 by chance | a random place code overlaps the goal code by chance: location codes give s 0.11–0.35 at the default gain. The pre-fixed rule, s's bootstrap interval above 0, failed on them. A goal-relabelling null put 3 of 5 location codes at p 0.005, and a context-rotation null 3 of 10 at p < 0.05 |
+| with the next move held fixed, J must keep at least half its size | any function of goal minus place gives J > 0, the next move included. A planted move code keeps 0.08 of its J; a vector keeps 0.92 |
+| the shape: the linear or the saturating vector's R² beyond move and direction, above its own floor | 'now' saturates at about 1.4 nodes, methods 10. A vector capped at 1.4 nodes fails the linear form, 0.0036 against a floor of 0.0068, and passes the saturating one, 0.0056 against 0.0028. Adam, 2026-10-22: either form counts |
+| the untrained twin, paired: J and s above the twin's | path history alone gives the twins s 0.41–0.84 at 'now'. Adam's rule of 2026-10-21: if only one normalisation holds, the verdict is provisional. Where a twin has no measurable goal code its s is undefined, and a pass on J alone is provisional, Adam 2026-10-22 |
+
+C1 GRU s2's S1 values, s 0.86 against the twin's 0.56, were printed while profiling, before the floor existed. The
+verdict and the shape rule changed once more after 6 nets had run as v1. Their shared numbers are identical in v2;
+only the verdicts moved.
+
+**Run.**
+- `run_rsa.py --tag v2`: 20 full-maze nets with their twins, 7 processes on job 3772678, 13:49–14:49; 20 of 20 exit 0.
+- `--planted --tag v2planted`: the planted references on the C1 GRU s2 and C2 GRU s3 behaviours.
+
+**1. 'now', origin the place, every net.**
+
+| net | s | floor max | twin s | J − twin, 95% | s − twin, 95% | J, move fixed over free | linear, saturating beyond direction | their floor maxima | J in the planes | verdict |
+|---|---|---|---|---|---|---|---|---|---|---|
+| RL C1 GRU s2 | 0.86 | 0.16 | 0.56 | 0.067 to 0.084 | 0.20 to 0.36 | 0.91 | 0.0227, 0.0086 | 0.0124, 0.0043 | 0.97 | vector |
+| RL C1 GRU s3 | 0.81 | 0.17 | 0.44 | 0.063 to 0.083 | 0.22 to 0.47 | 0.79 | 0.0149, 0.0069 | 0.0142, 0.0044 | 0.98 | vector |
+| RL C2 GRU s2 | 0.69 | 0.17 | 0.66 | 0.053 to 0.072 | −0.15 to 0.18 | 0.83 | 0.0139, 0.0063 | 0.0147, 0.0050 | 0.98 | vector, provisional: J only |
+| RL C2 GRU s3 | 0.87 | 0.19 | 0.56 | 0.088 to 0.108 | 0.02 to 0.52 | 0.85 | 0.0210, 0.0064 | 0.0153, 0.0057 | 0.97 | vector |
+| RL C1 LSTM s2 | 0.63 | 0.16 | 0.49 | 0.034 to 0.049 | 0.06 to 0.19 | 0.87 | 0.0006, 0.0000 | 0.0130, 0.0043 | 0.97 | none: no length |
+| RL C1 LSTM s3 | 0.92 | 0.17 | 0.41 | 0.095 to 0.117 | 0.39 to 0.60 | 0.90 | 0.0367, 0.0122 | 0.0123, 0.0034 | 0.96 | vector |
+| RL C2 LSTM s2 | 0.84 | 0.16 | 0.54 | 0.091 to 0.111 | 0.05 to 0.52 | 0.77 | 0.0301, 0.0120 | 0.0135, 0.0048 | 0.97 | vector |
+| RL C2 LSTM s3 | 0.76 | 0.17 | 0.65 | 0.059 to 0.079 | −0.05 to 0.29 | 0.80 | 0.0005, 0.0000 | 0.0142, 0.0047 | 0.95 | none: no length |
+| RL C1 leaky, 230 units | 0.81 | 0.19 | 0.55 | 0.011 to 0.029 | 0.19 to 0.39 | 0.77 | 0.0016, 0.0032 | 0.0190, 0.0074 | 0.98 | none: no length |
+| RL C1 GRU s2, clean | 0.76 | 0.16 | 0.42 | 0.086 to 0.229 | twin share undefined | 2.73 | 0.0343, 0.0317 | 0.0044, 0.0033 | 0.96 | vector, provisional |
+| RL C2 GRU s3, clean | 0.92 | 0.27 | 0.84 | 0.102 to 0.232 | twin share undefined | 1.05 | 0.0555, 0.0398 | 0.0102, 0.0069 | 0.95 | vector, provisional |
+| DAgger C1 GRU s2 | 0.66 | 0.15 | 0.68 | 0.191 to 0.209 | −0.08 to 0.06 | 0.97 | 0.0459, 0.0201 | 0.0125, 0.0031 | 0.98 | vector, provisional: J only |
+| DAgger C1 GRU s3 | 0.63 | 0.17 | 0.59 | 0.206 to 0.228 | −0.13 to 0.15 | 0.94 | 0.0463, 0.0204 | 0.0114, 0.0032 | 0.98 | vector, provisional: J only |
+| DAgger C1 leaky | 0.62 | 0.17 | 0.73 | 0.092 to 0.127 | −0.16 to −0.05 | 0.85 | 0.0038, 0.0002 | 0.0115, 0.0024 | 0.96 | none |
+| stateful C1 GRU s2 | 0.04 | 0.14 | 0.72 | −0.022 to −0.008 | −0.82 to −0.59 | 0.83 | 0.0000, 0.0001 | 0.0060, 0.0010 | — | none |
+| stateful C1 GRU s3 | 0.05 | 0.14 | 0.82 | −0.025 to −0.009 | −0.91 to −0.69 | 0.86 | 0.0000, 0.0001 | 0.0059, 0.0010 | — | none |
+| stateful C1 leaky | 0.13 | 0.13 | 0.68 | −0.001 to 0.021 | −0.66 to −0.49 | 0.86 | 0.0000, 0.0005 | 0.0045, 0.0007 | — | none |
+| window C1 GRU s2 | 0.05 | 0.13 | 0.72 | −0.019 to −0.004 | −0.82 to −0.59 | 0.86 | 0.0008, 0.0002 | 0.0041, 0.0007 | — | none |
+| window C1 GRU s3 | 0.04 | 0.13 | 0.82 | −0.026 to −0.010 | −0.91 to −0.70 | 0.80 | 0.0003, 0.0015 | 0.0041, 0.0007 | — | none |
+| window C1 leaky | 0.11 | 0.12 | 0.68 | −0.008 to 0.017 | −0.67 to −0.50 | 0.79 | 0.0015, 0.0021 | 0.0033, 0.0005 | — | none |
+
+"J in the planes" is the share of the interaction inside the 8 rank-plane dimensions, against their complement. The
+planes are fitted on one half of the loops and read on the other; raw activity.
+
+**2. Every rank and origin, by arm.** n = 11 RL, 3 DAgger, 6 observers. The full tables are in the JSON files.
+
+| rank, origin | RL: s, verdicts | DAgger: s, verdicts | observers: s, verdicts |
+|---|---|---|---|
+| now, place | 0.63–0.92: vector 5, provisional 3, none 3 | 0.62–0.66: provisional 2, none 1 | 0.04–0.13: none 6 |
+| next, place | 0.18–0.71: none 9, provisional 2 | 0.20–0.35: none 3 | 0.06–0.13: none 4, partial provisional 2 |
+| next+1, place | 0.18–0.40: none 11 | −0.34 to 0.14: sum 2, none 1 | −0.02 to 0.19: none 6 |
+| next+2, place | 0.37–0.61, floor max 0.23–1.10: vector 2, partial 2, partial provisional 1, none 6 | none 3 | none 6 |
+| now, goal before | 0.17–0.49: partial 1, partial provisional 4, none 6 | 0.18–0.24: partial provisional 3 | none 5, partial provisional 1 |
+| next, goal before | 0.11–0.42: partial provisional 2, none 9 | partial provisional 1, none 1, sum 1 | partial provisional 2, none 4 |
+| next+1, goal before | 0.08–0.60: vector provisional 1, partial provisional 6, none 4 | none 3 | none 6 |
+| next+2, goal before | 0.12–0.26, twins −0.12 to 0.00: partial 11 | none 3 | none 6 |
+
+Every non-none verdict in a trained net rests on a measurable goal code: its goal-moved interval is above 0 in 54 of 54.
+
+**3. Planted references through the same runner, floor and verdict.** Behaviours of C1 GRU s2 and C2 GRU s3;
+`rsa_*_v2planted.json`.
+
+| planted code | 'now', place | 'next', goal before | 'next', place |
+|---|---|---|---|
+| location, default size | s 0.34, 0.37: none, failing the shape | none | sum |
+| vector to 'now' | 1.23, 1.24: vector | none, sum | sum |
+| move | 1.40, 1.42: none; J keeps 0.28, 0.34 | sum | sum |
+| vector + move | 1.41: vector, provisional and firm | sum | sum |
+| leg vector in 'next' | none | 0.94, 0.93: vector, provisional | sum |
+| 'next' plus place | none | none | −0.95, −0.92: sum |
+| path trace | 0.62, 0.70: none, failing the shape | none | none |
+
+**Reading.**
+1. **'now' is a goal-relative code of the whole population,** with no plane and no place removed. In all 14 agents,
+   11 RL and 3 DAgger:
+   - s is 0.62–0.92 against floors of 0.15–0.27;
+   - J is above the twin's, with the paired lower bound 0.011–0.206;
+   - with the move fixed, J keeps 0.77–0.97 of itself in the agents' slip recordings;
+   - 95–98% of it lies in the rank planes.
+
+   So the 'now' vector of `goal_vs_place` is neither an artefact of the plane fit nor of removing place.
+2. **Its form.**
+   - It has length, linear or saturating, in 10 of 14 agents: 5 firm RL, 3 provisional RL, 2 provisional DAgger.
+   - In 4 it has none beyond direction: RL C1 LSTM s2, RL C2 LSTM s3, the RL leaky net and the DAgger leaky net. That
+     is a direction to the goal, like a planted vector capped at one node.
+   - The provisional labels come from the twin. In C2 GRU s2 and the DAgger GRUs the twin's share equals the net's,
+     though its J is a fifth to a tenth of the net's: 0.21, 0.12 and 0.095. In the clean pair the twin has no
+     measurable goal code.
+3. **The passive observers code no goal-relative 'now'.**
+   - s is 0.04–0.13, at their floor of 0.12–0.14.
+   - It is below their own twins' s of 0.68–0.82.
+   - J is below the twin's in the 4 GRU observers and indistinguishable from it in the 2 leaky ones.
+   - Their 'now' holds the goal's location.
+
+   The vector is specific to the nets that act, which bears on C6. The observers' missing previous-move input still
+   confounds that, as the Opus review notes.
+4. **Non-now ranks from the place: no vector at next and next+1.** In RL, next is none in 9 of 11 and next+1 none in
+   11 of 11. The earlier reading of `goal_vs_place`, "the other ranks: locations", rested on a floor from one planted
+   net. The RSA now supports it across 20 nets for next and next+1.
+
+   next+2 differs: a vector or partial vector back to the goal just left in 5 of 11 RL nets. The floor there is high,
+   0.23–1.10, and twins reach 0.13–1.14.
+5. **From the goal before: a weak leg-vector component in RL.**
+   - next+2 relative to next+1 is partial in 11 of 11 RL nets: s 0.12–0.26, twins −0.12 to 0.00, firm.
+   - next+1 relative to next is partial or vector, provisional, in 7 of 11, because the twins have no goal code there.
+   - DAgger and the observers show none.
+   - The cross-fitted plane space holds 87–99% of it. In-plane s is 0.08–0.29 in 10 of 11 RL nets, against the twins'
+     −0.14 to −0.01.
+
+   OC22, the neighbouring planes' node maps, does not explain it. The maps overlap positively in all 20 nets, by +0.08
+   to +0.88, but the twins overlap as much or more, and the joint regression on distinct goals makes neighbouring
+   coefficients covary. So the component lies in the conveyor planes, and its mechanism is open.
+6. **Limits.**
+   - The floor is exchangeable at 1 in 21 per comparison. Over 160 comparisons, 8 ranks and origins × 20 nets, about 8
+     chance passes are expected, so patterns across nets carry the weight: 11 of 11, 0 of 6.
+   - The floor matches the size ratio, not the dimensionality.
+   - A planted path trace gets "sum" at next+2 because its goal code is nearly nothing; no trained net's verdict rests
+     on such a code.
+   - The floor is specific to the size ratio. Every planted code, planted at the default place-code size rather than
+     the net's, reads "sum" at 'next' from the place, s −0.13 to −0.07. A net's own "sum" verdicts are judged against
+     its own matched floor: the 3 DAgger ones, s −0.22 to −0.34, rest on goal codes whose intervals lie above 0.
+
+**Not established.**
+- The mechanism of the leg-vector component.
+- A floor matched in dimensionality.
+- The corridors: reported in the JSON, not judged.
+- The reward-input steps on their own: planned as optional, not run.
+
+**Files.**
+
+| what | where |
+|---|---|
+| results | `data/results/rsa_<stem>_v2.{npz,json}`, `rsa_<stem>_v2planted.*`, and 6 superseded `rsa_*_v1.*` |
+| figures | `figures/rsa/2026-10-22_*_v2.{png,pdf}` |
+| checks | OC17–OC22 in `data/review_checks_opus_2026-10-21/` |
+
+## 2026-10-22 (afternoon) — goal-rank subspaces in every arm, each net against its untrained twin
+
+**Question** (user): have the rank subspaces been run on the supervised nets, DAgger or the goal predictors? They had
+not. `run_rank_subspaces` had run on rl_C1_gru_Lnew_s2 and rl_C2_gru_Lnew_s3 only, and OC2 on those two and their twins.
+
+**Decisions** (widget):
+- first the mid third with place removed, the headline, on the 9 C1 supervised nets at 605 loops;
+- matched RL references beside them: C1 GRU s3 and the 230-unit leaky net;
+- every recording's untrained twin;
+- one comparison page per arm.
+- Second widget, at 14:50: the same 23 recordings with place kept, run now rather than after the reading.
+
+**Runs.**
+- `sbatch/runs_rank_subspaces_arms_v1.txt`, job 3796522: 23 tasks, the runner's defaults (10,000 relabellings, 100 split
+  halves, 50 rank shuffles, 10 folds, 10 bottleneck decoders). Each took 23–46 min; all ended `EXIT=0`.
+- Place kept: `sbatch/runs_rank_subspaces_arms_kept_v1.txt`, job 3796733, running.
+
+**Checks.**
+- The runner on rl_C1_gru_Lnew_s2's twin reproduces OC2 exactly:
+  - angles 31.2, 33.2, 8.3, 29.3, 29.2, 26.6;
+  - decoders 0.447, 0.164, 0.335, 0.828;
+  - disparities 0.07, 0.465, 0.032, 0.015.
+  - Map p moves only with the relabelling count, 10,000 against 2,000: 'next' 0.0113 against 0.0105.
+- The stateful and window nets of a cell and seed start from the same step-0 weights (max |Δ| 0) and watch the same
+  oracle episodes. Their twins' recordings agree to float16 precision, because the untrained net forgets within the
+  window's 25 steps. Each observer twin is therefore one recording, shown on both observer pages.
+- Quick suite after the code changes: 216 passed in 21 min 29 s.
+
+**Code.**
+- `plotting.plot_rank_maps_by_net`.
+- `run_rank_subspaces.py --compare`: several rollouts, each beside its twin, drawn from saved results, with
+  `compare_pairs` and `activity_norm`.
+- A smoke test, `tests/test_rank_subspaces.py::test_page_by_net_shows_each_rows_numbers`.
+- **Scale.** The pages draw each map at its size over its own recording's activity s.d.: the residual after place,
+  OC2's size ratio.
+  - Each map is the plane's part, so it is drawn at size × √(share in 2 dims).
+  - The twins' activity is smaller than their nets' in root total variance, mid third, 12 pairs: 3.8–17.1 times on raw
+    activity, 4.7–33.8 times after place, the most in the GRU observers' twins. On a raw scale every twin map was a
+    dot.
+  - The raw-scale pages of 15:12–15:13 are kept, superseded.
+- **Size, precisely.**
+  - Rank k's node vectors are the 9 rows of the joint ridge fit of the place residual on the goals ahead, centred over
+    nodes.
+  - size = ‖node vectors‖ / √(Σ over units of each unit's residual variance).
+  - size² / 9 is the share of the residual variance that rank k's goal carries: within 0.01 of the measured share on
+    3 recordings. For example, dagger_C1_gru_Lnew_s2's 'now' is 1.56, a share of 0.28; its twin's 'next' is 0.15, a
+    share of 0.002.
+
+**Results, mid third, place removed.**
+- Samples: 55,057–61,855 per recording, from 151 held-out loops × 4 episodes.
+- Nets: 3 per arm, GRU s2, GRU s3 and leaky s2. The RL leaky net has 230 units and backprop 64.
+- Each cell gives the range over the 3 nets.
+
+Column meanings:
+- **decoded:** the logistic decoder on place-removed activity, tested on held-out loops; chance 0.11.
+- **smallest angle:** the first principal angle between this rank's plane and the nearest other rank's plane.
+- **2 dims:** the share of the rank's 9 node vectors that lies in its plane. A map gives about 0.7–0.99; a one-hot of
+  9 nodes gives 0.25–0.32.
+- **size:** the rank vectors over the residual's s.d.
+- **maps:** how many of the 3 nets have Procrustes p ≤ 0.0125.
+
+| arm | rank | decoded, net | twin | smallest angle, net | twin | 2 dims, net | twin | size, net | twin | maps, net / twin |
+|---|---|---|---|---|---|---|---|---|---|---|
+| RL | now | 0.48–0.65 | 0.43–0.45 | 41–51° | 6–12° | 0.74–0.77 | 0.77–0.81 | 0.78–1.05 | 0.60–0.77 | 3 / 3 |
+| | next | 0.37–0.68 | 0.16–0.18 | 35–59° | 17–29° | 0.70–0.72 | 0.65–0.76 | 0.64–0.87 | 0.16–0.18 | 3 / 2 |
+| | next+1 | 0.46–0.74 | 0.31–0.34 | 35–74° | 17–27° | 0.66–0.71 | 0.89–0.90 | 0.65–0.79 | 0.32–0.41 | 3 / 3 |
+| | next+2 | 0.77–0.81 | 0.81–0.83 | 47–54° | 6–12° | 0.64–0.70 | 0.83–0.86 | 0.85–0.96 | 1.07–1.38 | 3 / 3 |
+| DAgger | now | 0.85–0.97 | 0.48–0.49 | 40–44° | 4–9° | 0.86–0.91 | 0.84–0.85 | 1.41–1.61 | 0.71–0.81 | 3 / 3 |
+| | next | 0.92–0.98 | 0.14–0.21 | 76–81° | 16–27° | 0.93–0.97 | 0.58–0.66 | 0.92–1.32 | 0.14–0.15 | 3 / 1 |
+| | next+1 | 0.95–0.97 | 0.35–0.38 | 73–80° | 16–32° | 0.88–0.95 | 0.84–0.91 | 0.69–0.80 | 0.40–0.50 | 3 / 3 |
+| | next+2 | 0.90–0.96 | 0.89–0.93 | 40–44° | 4–9° | 0.78–0.82 | 0.79–0.84 | 0.78–0.95 | 1.27–1.39 | 3 / 3 |
+| stateful | now | 1.00 | 0.50–0.54 | 49–59° | 34–37° | 0.32–0.43 | 0.58–0.60 | 1.82 | 0.62–0.65 | 1 / 0 |
+| | next | 0.95–0.99 | 0.14–0.21 | 49–59° | 42–49° | 0.35–0.43 | 0.51–0.60 | 1.32–1.47 | 0.13–0.14 | 3 / 2 |
+| | next+1 | 0.94–0.98 | 0.39–0.50 | 49–63° | 34–37° | 0.33–0.41 | 0.53–0.56 | 1.07–1.21 | 0.39–0.41 | 2 / 2 |
+| | next+2 | 0.99–1.00 | 0.92–0.96 | 53–65° | 41–48° | 0.34–0.46 | 0.44–0.48 | 0.97–1.12 | 1.33–1.36 | 0 / 0 |
+| window | now | 0.95–0.96 | 0.50–0.54 | 49–66° | 34–37° | 0.32–0.43 | 0.58–0.60 | 1.71–1.74 | 0.62–0.65 | 1 / 0 |
+| | next | 0.93–0.99 | 0.14–0.22 | 49–58° | 42–49° | 0.36–0.38 | 0.51–0.60 | 1.22–1.40 | 0.13–0.14 | 3 / 2 |
+| | next+1 | 0.81–0.98 | 0.39–0.50 | 49–58° | 34–37° | 0.35–0.38 | 0.53–0.56 | 0.88–1.11 | 0.39–0.41 | 2 / 2 |
+| | next+2 | 0.93–0.99 | 0.92–0.97 | 49–73° | 41–48° | 0.35–0.46 | 0.44–0.48 | 0.77–0.93 | 1.33–1.36 | 0 / 0 |
+
+The split-half floor, the same rank estimated from two halves of the loops: 4–11° in DAgger, 9–17° in RL, 8–22° in the
+observers. The twins' 'next' floor is 25–51°: their 'next' plane is barely estimable.
+
+**Reading.**
+1. **DAgger holds the cleanest conveyor of maze maps of any arm.**
+   - Every rank has its own plane, laid out like the maze: disparity 0.00–0.01.
+   - Each plane holds 0.78–0.97 of its rank's code.
+   - The planes are 73–89° apart. The exception is now against next+2, the two ends of the current leg, at 40–44°.
+   - Each rank's goal is decoded at 0.85–0.98, against 0.37–0.81 in RL.
+2. **The RL replicate repeats the analysis net.**
+   - rl_C1_gru_Lnew_s3 has maps at every rank: p ≤ 0.0018, disparity 0.02–0.28.
+   - Its back ranks are 54–76° apart and its decoders reach 0.62–0.81.
+   - The 230-unit leaky net is a looser version: its ranks are 35–69° apart and its 'next' is decoded at 0.37.
+3. **Beyond the twin, the agents learn 'now', 'next' and next+1, in separate planes.**
+
+   | measure | DAgger | RL |
+   |---|---|---|
+   | decoding margin over the twin | +0.37 to +0.78 | +0.04 to +0.52; the leaky net's 'now' only +0.04 |
+
+   - Size, both arms: 'next' is 3.8–9.4 times its twin's; 'now' and next+1 are 1.3–2.0 times.
+   - Smallest angle to another rank, both arms: 35–81° against 4–32°.
+4. **next+2, the goal just left, is the input trace in every arm.**
+   - It is decoded at the twin's level: margins −0.04 to +0.08.
+   - In the agents' twins it is an exact maze map, disparity 0.01–0.02. Relative to activity it is the largest rank:
+     1.07–1.39, against the nets' 0.78–0.96.
+   - Training moves it out of 'now''s plane, 40–54° against 4–12°, but adds nothing to what it holds.
+5. **The observers hold every rank as an identity, not a map.**
+   - Each rank is decoded at 0.81–1.00. Their twins decode 'now' to next+1 at only 0.14–0.54.
+   - At every rank, only 0.32–0.46 of the code lies in two dimensions.
+   - The node vectors' cumulative variance rises nearly linearly over all 8 dimensions: a one-hot's signature.
+   - Maps where they appear are distorted:
+
+     | rank | nets with p ≤ 0.0125, of 6 | disparity |
+     |---|---|---|
+     | now | 2 | 0.15–0.29 |
+     | next | 6 | 0.13–0.49 |
+     | next+1 | 4 | — |
+     | next+2 | 0 | 0.87–1.00 |
+
+   - **§8.15's open question is answered:** the observers' 'next' planes are one-hot too, 2 dims 0.35–0.43.
+   - §8.12's reading on 'now' therefore holds at every rank. Nets that output moves hold maps; nets that output the next
+     reward's node hold identities.
+6. **The observers' twins carry next+2 without a map:** decoded at 0.92–0.97, disparity 0.94–0.96, unlike the agents'
+   twins. The observers' inputs lack the previous move (log 2026-10-20).
+   - A likely reading, not tested: a fading sum of the moves since the reward is the displacement from the goal just
+     left. With the current place removed, that lays the goal out as a map.
+
+**Two tests are weak here.**
+- **The map test passes on tiny codes.**
+  - The twins' 'next' is decoded at 0.14–0.22, with size 0.13–0.18. Yet it passes p ≤ 0.0125 in 7 of 12 twins (p
+    0.0045–0.011, disparity 0.38–0.46).
+  - So 'next' counts as learned in 5 of 12 nets by the map test alone, and in all 12 by decoding and size.
+  - This reverses the review's B1 count for rl_C1_gru_Lnew_s2's 'next' on the map test alone: its twin's p is 0.011.
+    The review read 'next' from its decoding.
+- **The bottleneck's shared layout M fits the maze in every twin:** median p 0.001, and 0.021 in the leaky observers'
+  twin. It cannot tell learned from inherited.
+
+**Caveats.**
+- Three nets per arm, C1 only: descriptive.
+- The observers watch the full-knowledge oracle, which walks shortest paths from the first lap. The agents' samples
+  come from their own behaviour with slips.
+- The observers' planes hold a third of each rank's code, so their angles say less. The plane-free evidence for them is
+  the decoders.
+
+**Files.**
+
+| what | where |
+|---|---|
+| pages, final, 15:56–15:57 | `figures/rank_subspaces/2026-10-22_1556_compare_{rl,dagger}_mid_place_removed`, `2026-10-22_1557_compare_{stateful,window}_mid_place_removed` |
+| superseded pages, kept | 15:12–15:13 on the raw scale; 15:17–15:18 with a caption that blurred the plane's part and the whole code; 15:51–15:53 with clipped captions |
+| per recording | `figures/rank_subspaces/2026-10-22_14*_<stem>_mid_place_removed` and `2026-10-22_15*_<stem>_mid_place_removed`, the 12-panel summaries |
+| results | `data/results/rank_subspaces_<stem>_mid_place_removed.{npz,json}`, 23 new |
+| the arms together, final | `figures/rank_subspaces/2026-10-22_1557_compare_arms_mid_place_removed`, drawn by `run_rank_subspaces --compare --by_arm` (`plotting.plot_rank_by_arm`, smoke test `test_page_by_arm_shows_each_arm`): each arm's GRU s2 as maps, then the four measures by rank for all 12 nets against their twins. Superseded: 15:27 and 15:52 |
+
+### 2026-10-22 16:00: place kept, the same 23 recordings
+
+**Runs.**
+- Job 3796733, `sbatch/runs_rank_subspaces_arms_kept_v1.txt`: 23 tasks, `--window mid --keep_place`.
+- Each took 22–43 min; all ended `EXIT=0`.
+- Decoders here read raw activity. Size is taken against centred raw activity.
+
+| arm | rank | decoded raw, net | twin | place alone | maps net / twin / place code, of 3 | 2 dims, net | twin | size, net | twin |
+|---|---|---|---|---|---|---|---|---|---|
+| RL | now | 0.51–0.74 | 0.42–0.45 | 0.21–0.23 | 3 / 3 / 3 | 0.71–0.73 | 0.78–0.81 | 0.72–0.93 | 0.64–0.86 |
+| | next | 0.37–0.67 | 0.16 | 0.10–0.13 | 2 / 1 / 1 | 0.69–0.72 | 0.57–0.80 | 0.58–0.81 | 0.15–0.23 |
+| | next+1 | 0.46–0.74 | 0.29–0.31 | 0.11 | 3 / 3 / 0 | 0.65–0.71 | 0.83–0.87 | 0.59–0.73 | 0.22–0.29 |
+| | next+2 | 0.81–0.94 | 0.81–0.82 | 0.23–0.28 | 3 / 3 / 2 | 0.74–0.80 | 0.73–0.76 | 0.88–1.15 | 0.80–1.00 |
+| DAgger | now | 0.93–0.98 | 0.47–0.49 | 0.19–0.22 | 3 / 3 / 3 | 0.85–0.89 | 0.83–0.84 | 1.19–1.47 | 0.82–0.90 |
+| | next | 0.94–0.98 | 0.13–0.19 | 0.10–0.11 | 3 / 0 / 0 | 0.93–0.97 | 0.52–0.57 | 0.82–1.17 | 0.13 |
+| | next+1 | 0.95–0.97 | 0.33–0.36 | 0.11–0.12 | 3 / 3 / 0 | 0.87–0.95 | 0.82–0.89 | 0.62–0.71 | 0.30–0.36 |
+| | next+2 | 0.98–0.99 | 0.88–0.94 | 0.28–0.31 | 3 / 3 / 3 | 0.88–0.89 | 0.71–0.73 | 1.04–1.20 | 1.06–1.07 |
+| stateful | now | 1.00 | 0.50–0.54 | 0.22 | 2 / 3 / 3 | 0.33–0.48 | 0.44–0.50 | 1.87–1.92 | 0.63–0.65 |
+| | next | 0.95–0.99 | 0.13–0.19 | 0.10 | 3 / 0 / 0 | 0.35–0.43 | 0.48–0.50 | 1.22–1.36 | 0.13 |
+| | next+1 | 0.95–0.99 | 0.35–0.47 | 0.11 | 2 / 2 / 0 | 0.33–0.41 | 0.51–0.53 | 1.00–1.12 | 0.21–0.22 |
+| | next+2 | 1.00 | 0.91–0.97 | 0.30 | 3 / 3 / 3 | 0.38–0.48 | 0.60–0.69 | 1.08–1.27 | 1.34–1.37 |
+| window | now | 0.97 | 0.50–0.54 | 0.22 | 3 / 3 / 3 | 0.35–0.43 | 0.44–0.50 | 1.79–1.87 | 0.63–0.65 |
+| | next | 0.92–0.99 | 0.13–0.19 | 0.10 | 3 / 0 / 0 | 0.36–0.39 | 0.48–0.50 | 1.15–1.32 | 0.13 |
+| | next+1 | 0.81–0.99 | 0.35–0.47 | 0.11 | 2 / 2 / 0 | 0.35–0.38 | 0.51–0.53 | 0.83–1.04 | 0.21–0.22 |
+| | next+2 | 0.96–1.00 | 0.91–0.97 | 0.30 | 2 / 3 / 3 | 0.38–0.44 | 0.60–0.69 | 0.85–1.04 | 1.34–1.37 |
+
+"place code" is the map a planted code of place alone makes on the same steps.
+
+**Reading.** Place kept leaves the place-removed reading as it was.
+- **'next' and next+1.** Place cannot fake these maps: the place code makes one in 1 of 24 cases.
+  The nets' decoders and sizes match their place-removed values.
+- **'now' and next+2.** These gain a place part, and the place code lays them out as maps in 12 of
+  12 and 11 of 12. That is why the place-removed runs are the test for these two ranks.
+- **next+2 on raw activity** sits slightly above the twin, +0.03 to +0.12, against −0.04 to +0.08
+  with place removed. The difference is place's share.
+- **The twins' 'next'** passes the map test less often with place kept: 1 of 12, against 7 of 12.
+
+**Pages.**
+- `figures/rank_subspaces/2026-10-22_1558_compare_{rl,dagger,stateful,window,arms}_mid_place_kept`.
+- With place kept, each map's title adds the place code's map.
+- Every caption now names its scale: the root of the total variance after place, or of the
+  activity with place kept.
+
+**Docs.**
+- `methods/06_rank_subspaces.md` gained "Against the untrained twin, and across arms", with the size
+  definition.
+- `RANK_SUBSPACE_FIGURES.md` gained "The comparison pages".
+
+**Results page, version 6** (https://claude.ai/artifact/6Lyw4m2XXEy3wN1CXajfTh). Scope by the user's choice: the new runs, and the
+stale lines fixed.
+- **The goal-rank section is rebuilt for every arm against its twin:**
+  - the table above;
+  - the two arms pages and the eight per-arm pages, at 2000 px;
+  - a method box, "Against the same net untrained";
+  - the C2 caption corrected: the index is unused (review A5).
+- **Fixed:**
+  - wave 9's counts: 0/4 GRU and LSTM, leaky 1/45;
+  - the backprop callout, with the review's loop-space caveat (A6);
+  - the mechanism rows for C1, C4, C5 and C6 as the review graded them;
+  - "Not established";
+  - the dates and the commit.
+- **Added:** a "Not on this page yet" list pointing to the handoff, for ABC/AB stages A–C, the lag code, goal progress,
+  size, the review and the RSA.
+
+### 2026-10-22 16:25: the RSA write-up and the results page, version 7
+
+- **Write-up.** `docs/RSA_WRITEUP_2026-10-22.md`: the questions, the answers, the test and its controls, the results by
+  arm, what changes in the review's grades, the limits and the files. Methods 13 links it.
+- **Summary figure.** `figures/rsa/2026-10-22_1616_summary_v2`, drawn by `run_rsa.py --summary --tag v2` through
+  `plotting.plot_rsa_summary`. It shows all 20 nets on one page:
+  - 'now' per net against its twin and its floor;
+  - every rank from both origins;
+  - the shape test.
+
+  Smoke test: `test_summary_figure_draws_every_net`. `tests/test_rsa.py` passes 14 of 14.
+- **Results page, version 7,** https://claude.ai/artifact/6Lyw4m2XXEy3wN1CXajfTh. New section "'now' without a
+  plane", with:
+  - the test and its controls;
+  - the 'now' table by arm;
+  - the summary figure;
+  - the table of every rank and origin, and the reading.
+
+  Also changed:
+  - a summary row;
+  - the RSA removed from "Not on this page yet";
+  - a pointer from the vector method box;
+  - RSA evidence in two mechanism rows;
+  - its open ends under "Not established";
+  - the write-up in the footer.

@@ -163,7 +163,7 @@ def plant_two_period(record, maze, kind, n_units=128, noise=0.3, seed=0):
 
 def plant_rank_code(record, maze, shared=False, gains=(1.0, 0.8, 0.6, 0.5), place_gain=1.0,
                     to_goal=False, to_action=False, goal_copy=False, noise=0.3, n_units=128, seed=0,
-                    return_planes=False):
+                    return_planes=False, relative=None, saturate=None):
     """
     Rank subspaces with the maze layout in each (rank_subspaces gate):
         h = sum_k gain_k Q_k xy(goal k ahead) + E place + noise
@@ -177,6 +177,11 @@ def plant_rank_code(record, maze, shared=False, gains=(1.0, 0.8, 0.6, 0.5), plac
     gate). A copy of its coordinates would not do: at a fixed place it varies with the goal exactly as
     the vector does, so the fitted 'now' plane absorbs it (the place/goal ratio catches that kind).
     return_planes=True also returns the planes Q_k (N, 2) and the xy scale (one maze unit in xy).
+    relative={k: (origin, sign)} adds sign * gain_k * xy(origin) to rank k's plane (rsa gate), origin
+    'place' (the current place) or 'goal' (the goal k-1 ahead; for rank 0 the goal just left):
+    {1: ('goal', -1)} makes 'next' the leg vector from the current goal, {1: ('place', 1)} 'next'
+    plus the place. No random draws: everything else is unchanged. saturate (with to_goal): the vector
+    to the goal capped at that many nodes, as methods 10 measured for 'now' (about 1.4; rsa gate).
     """
     rng = np.random.default_rng(seed)
     P = record['goals'].shape[1]
@@ -193,8 +198,17 @@ def plant_rank_code(record, maze, shared=False, gains=(1.0, 0.8, 0.6, 0.5), plac
         vector = xy[F.goal_ahead(record, 0)] - xy[F.input_place(record)]
         now = (vector + move) / 2 if to_goal else move
         h += gains[0] * (now - xy[F.goal_ahead(record, 0)]) @ Qk[0].T
+    elif to_goal and saturate:
+        unit = np.linalg.norm(xy[1] - xy[0])
+        vector = xy[F.goal_ahead(record, 0)] - xy[F.input_place(record)]
+        length = np.linalg.norm(vector, axis=-1, keepdims=True)
+        capped = vector * np.minimum(1, saturate * unit / np.maximum(length, 1e-9))
+        h += gains[0] * (capped - xy[F.goal_ahead(record, 0)]) @ Qk[0].T
     elif to_goal:
         h -= gains[0] * xy[F.input_place(record)] @ Qk[0].T
+    for k, (origin, sign) in (relative or {}).items():
+        at = F.input_place(record) if origin == 'place' else F.goal_ahead(record, (k - 1) % P)
+        h += sign * gains[k] * xy[at] @ Qk[k].T
     E = rng.standard_normal((maze['n_places'], n_units)) / np.sqrt(n_units)
     h += place_gain * E[F.input_place(record)] * np.sqrt(n_units) / 4
     h = h + noise * rng.standard_normal(h.shape)
@@ -205,6 +219,24 @@ def plant_rank_code(record, maze, shared=False, gains=(1.0, 0.8, 0.6, 0.5), plac
     if return_planes:
         return h, Qk, float(np.linalg.norm(xy[1] - xy[0]))       # nodes 1 and 2: one maze unit apart
     return h
+
+
+def plant_trace(record, maze, decay=0.5, n_lags=8, n_units=128, noise=0.3, seed=0):
+    """
+    Path history and nothing else (rsa gate): a fading trace of the places in the input,
+        h_t = sum_{l=0..n_lags} decay^l E[place_(t-l)] + noise,
+    E a random pattern per place (sd 0.25 per unit, as plant_rank_code's place code). No goal enters,
+    so whatever goal-relative structure the RSA finds in it comes from the path alone.
+    """
+    rng = np.random.default_rng(seed)
+    E = rng.standard_normal((maze['n_places'], n_units)) / 4
+    place = F.input_place(record)
+    h = np.zeros(place.shape + (n_units,))
+    for lag in range(n_lags + 1):
+        past = np.vstack([np.full((lag, place.shape[1]), -1), place[:len(place) - lag]]) if lag else place
+        seen = past >= 0
+        h[seen] += decay ** lag * E[past[seen]]
+    return h + noise * rng.standard_normal(h.shape)
 
 
 class PlantedConveyorCell(Cell):

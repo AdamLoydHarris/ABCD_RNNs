@@ -24,6 +24,10 @@ Arial 8 pt, no top/right spines, named palettes, saved without auto-cropping.
                            (run_lag_code, run_goal_progress, run_size_trends; 2026-10-19 to 10-21)
     plot_rank_maps_by_window  the rank maps of one rollout by third of the leg: place kept, its place
                            part, and the rest (place removed)
+    plot_rank_maps_by_net  the rank maps of several nets, each beside its untrained twin, for one
+                           leg window and place handling (run_rank_subspaces.py --compare)
+    plot_rank_by_arm       the trained net types on one page: each arm's first net's rank maps, and
+                           every net against its twin by rank (run_rank_subspaces.py --compare --by_arm)
 
 Example (writes figures/training_curves/<date>_<name>.png and .pdf):
     python plotting.py 'trained_models/rl_C1_*' --name C1_by_level
@@ -797,6 +801,152 @@ def plot_rank_maps_by_window(results, maze, place_parts, title=''):
     fig.suptitle(f'{title}: goal-rank maps by third of the leg; kept = place part + rest, on one scale '
                  f'per third', fontsize=8)
     fig.subplots_adjust(left=0.13, right=0.98, top=0.95, bottom=0.03, wspace=0.25, hspace=0.7)
+    return fig
+
+
+def plot_rank_maps_by_net(pairs, maze, title=''):
+    """
+    The rank maps of several nets, each beside its untrained twin (the step-0 net driven with the same
+    inputs), for one leg window and place handling. pairs: (label, net's results, twin's results), from
+    run_rank_subspaces.compare_pairs. Two rows per net, the twin pale and below it; columns now..next+2,
+    then the first principal angles between ranks (diagonal: split halves). Maps are drawn at their size
+    over their recording's activity_norm (raw size where results lack it), one scale for the page. Under
+    each map: its Procrustes fit; the share of the rank's 9 node vectors in 2 dimensions (a maze map near
+    1, a one-hot of 9 nodes 0.25); the logistic decoder's accuracy on held-out loops.
+    """
+    setup_style()
+    P = len(RANK_NAMES)
+    fig, axes = plt.subplots(2 * len(pairs), P + 1, figsize=(8.0, 3.0 * len(pairs) + 1.2), squeeze=False)
+    scaled = [[[m / np.linalg.norm(m) * s / res.get('activity_norm', 1.0)
+                for m, s in zip(res['map_aligned'], res['map_scale'])] for res in results]
+              for _, *results in pairs]
+    lim = 1.15 * max(np.abs(x).max() for pair in scaled for sc in pair for x in sc)
+    for pi, (label, *results) in enumerate(pairs):
+        for ti, (res, sc) in enumerate(zip(results, scaled[pi])):
+            i = 2 * pi + ti
+            decoded = res['logistic_residual_accuracy' if res['remove_place'] else 'logistic_raw_accuracy']
+            for k in range(P):
+                ax = axes[i, k]
+                draw_layout(ax, sc[k], maze, RANK_COLORS[k], alpha=0.45 if ti else 1.0)
+                ax.set_xlim(-lim, lim)
+                ax.set_ylim(-lim, lim)
+                text = (f"disparity {res['map_disparity'][k]:.2f}, p {res['map_p'][k]:.2g}\n"
+                        f"2 dims {res['explained'][k][:2].sum():.2f}, decoded {decoded[k]:.2f}")
+                if 'place_code_map_p' in res:
+                    text += (f"\nplace code {res['place_code_map_disparity'][k]:.2f}, "
+                             f"p {res['place_code_map_p'][k]:.2g}")
+                ax.set_title(f"goal {RANK_NAMES[k]}\n{text}" if i == 0 else text, fontsize=6)
+            angle = res['angle'].copy()
+            np.fill_diagonal(angle, res['split_angle'].mean(0))
+            heatmap(axes[i, P], angle, 90, RANK_NAMES[:P], 'first angle (deg)\ndiagonal: split halves'
+                    if i == 0 else '', '{:.0f}')
+            if i < 2 * len(pairs) - 1:
+                axes[i, P].set_xticklabels([])
+            axes[i, 0].set_ylabel(f"{label if not ti else 'its untrained twin'}\n{res['n_samples']:,} samples",
+                                  fontsize=6)
+    res = pairs[0][1]
+    kept = 'place_code_map_p' in res
+    lines = [f"{title}: goal-rank maps, {res['window']} third of each leg after lap 1, "
+             f"{'place kept' if kept else 'place removed'}; {res['n_episodes']} episodes on {res['n_loops']} held-out loops",
+             "each net above its untrained twin (pale); maps aligned to the maze by rotation, reflection and scale; "
+             "Procrustes p from node relabellings", *rank_page_notes(res)]
+    fig.suptitle('\n'.join(lines), fontsize=7)
+    fig.subplots_adjust(left=0.12, right=0.98, top=1 - (1.65 if kept else 1.4) / fig.get_figheight(),
+                        bottom=0.45 / fig.get_figheight(), wspace=0.3, hspace=0.95 if kept else 0.75)
+    return fig
+
+
+def rank_page_notes(res, size=False):
+    """The caption lines the rank pages share: how maps are scaled, and what '2 dims', 'decoded', size and the place
+    code are. The scale is the root of the recording's total variance after place, or of its activity with place kept"""
+    kept = not res['remove_place']
+    root = "the root of the recording's total variance" + ('' if kept else ' after place')
+    lines = [f"each map is its plane's part of the rank's node vectors over {root}, one scale for the page",
+             "'2 dims': share of the rank's node vectors in its plane (map near 1, one-hot of 9 nodes 0.25)",
+             f"'decoded': logistic decoder of the goal, {'raw activity' if kept else 'place removed'}, held-out loops, "
+             f"chance 1/9"]
+    if size:
+        lines.append("size: all of the rank's node vectors over the same root; size² / 9 is the share of that variance "
+                     "the rank's goal carries")
+    if 'place_code_map_p' in res:
+        lines.append('place code: the map a code of place alone gives on the same steps')
+    return lines
+
+
+def rank_size(res):
+    """Each rank's node vectors over the recording's activity_norm, OC2's size ratio (raw size without it)"""
+    return res['map_scale'] / np.sqrt(res['explained'][:, :2].sum(1)) / res.get('activity_norm', 1.0)
+
+
+def plot_rank_by_arm(pairs, arms, maze, title=''):
+    """
+    The trained net types on one page, from run_rank_subspaces.compare_pairs. pairs: (label, net's results, twin's
+    results); arms: each pair's arm ('rl', 'dagger', 'stateful', 'window'). Top: one row per arm, its first net's rank
+    maps, drawn at their size over the net's own activity_norm, one scale for the page. Bottom, by rank, every net
+    (filled) beside its untrained twin (open): the logistic decoder's accuracy on held-out loops; the share of the
+    rank's node vectors in its plane (a maze map near 1, a one-hot of 9 nodes 0.25); the smallest first principal
+    angle to another rank's plane; the rank's size, its node vectors over the recording's activity s.d.
+    """
+    setup_style()
+    P = len(RANK_NAMES)
+    order = list(dict.fromkeys(arms))
+    first = [next(p for p, a in zip(pairs, arms) if a == arm) for arm in order]
+    kept = 'place_code_map_p' in first[0][1]
+    decoded = lambda r: r['logistic_residual_accuracy' if r['remove_place'] else 'logistic_raw_accuracy']
+    fig = plt.figure(figsize=(8.0, 1.6 * len(order) + 4.4))
+    H = fig.get_figheight()
+    top = fig.add_gridspec(len(order), P, left=0.16, right=0.97, top=1 - (1.95 if kept else 1.8) / H, bottom=2.75 / H,
+                           wspace=0.3, hspace=0.95 if kept else 0.75)
+    bottom = fig.add_gridspec(1, 4, left=0.08, right=0.98, top=2.0 / H, bottom=0.8 / H, wspace=0.45)
+    scaled = [[m / np.linalg.norm(m) * s / res.get('activity_norm', 1.0)
+               for m, s in zip(res['map_aligned'], res['map_scale'])] for _, res, _ in first]
+    lim = 1.15 * max(np.abs(x).max() for sc in scaled for x in sc)
+    for i, ((label, res, _), sc, arm) in enumerate(zip(first, scaled, order)):
+        for k in range(P):
+            ax = fig.add_subplot(top[i, k])
+            draw_layout(ax, sc[k], maze, RANK_COLORS[k])
+            ax.set_xlim(-lim, lim)
+            ax.set_ylim(-lim, lim)
+            text = (f"disparity {res['map_disparity'][k]:.2f}, p {res['map_p'][k]:.2g}\n"
+                    f"2 dims {res['explained'][k][:2].sum():.2f}, decoded {decoded(res)[k]:.2f}")
+            if kept:
+                text += f"\nplace code {res['place_code_map_disparity'][k]:.2f}, p {res['place_code_map_p'][k]:.2g}"
+            ax.set_title(f"goal {RANK_NAMES[k]}\n{text}" if i == 0 else text, fontsize=6)
+        fig.axes[-P].set_ylabel(f"{ARM_NAMES[arm]}\n{label}\n{res['n_samples']:,} samples", fontsize=6,
+                                color=ARM_COLORS[arm])
+    measures = [('decoded, held-out loops', decoded, (0, 1.02), 1 / maze['n_nodes']),
+                ('share of the code in 2 dims', lambda r: r['explained'][:, :2].sum(1), (0, 1.02), 0.25),
+                ('smallest angle to another rank (deg)',
+                 lambda r: np.where(np.eye(P, dtype=bool), np.inf, r['angle']).min(1), (0, 90), None),
+                ('size over the activity s.d.', rank_size, None, None)]
+    x = np.arange(P)
+    for j, (name, get, ylim, ref) in enumerate(measures):
+        ax = fig.add_subplot(bottom[0, j])
+        for a, arm in enumerate(order):
+            off = (a - (len(order) - 1) / 2) * 0.2
+            for _, net, twin in (p for p, b in zip(pairs, arms) if b == arm):
+                ax.plot(x + off - 0.04, get(net), 'o', ms=3, color=ARM_COLORS[arm])
+                ax.plot(x + off + 0.04, get(twin), 'o', ms=3, mfc='white', color=ARM_COLORS[arm])
+        if ref is not None:
+            ax.axhline(ref, color=NEUTRAL['reference'], lw=0.6, ls='--')
+        ax.set_xticks(x, RANK_NAMES[:P], rotation=45, ha='right')
+        if ylim:
+            ax.set_ylim(*ylim)
+        ax.set_title(name, fontsize=7)
+    handles = [plt.Line2D([], [], ls='', marker='o', ms=4, color=ARM_COLORS[arm], label=ARM_NAMES[arm]) for arm in order]
+    handles += [plt.Line2D([], [], ls='', marker='o', ms=4, color=NEUTRAL['agent'], label='trained net'),
+                plt.Line2D([], [], ls='', marker='o', ms=4, color=NEUTRAL['agent'], mfc='white',
+                           label='its untrained twin')]
+    fig.legend(handles=handles, frameon=False, loc='lower center', ncol=len(handles), fontsize=7)
+    res = first[0][1]
+    lines = [f"{title}: goal-rank subspaces of the trained net types, {res['window']} third of each leg after lap 1, "
+             f"{'place kept' if kept else 'place removed'}; {res['n_episodes']} episodes on {res['n_loops']} held-out "
+             f"loops per net",
+             "top: each arm's first net; maps aligned to the maze by rotation, reflection and scale; Procrustes p from "
+             "node relabellings",
+             "bottom: every net, filled, beside its untrained twin, open; dashed lines: chance for the decoder, a one-hot "
+             "for the share", *rank_page_notes(res, size=True)]
+    fig.suptitle('\n'.join(lines), fontsize=7)
     return fig
 
 
@@ -2777,6 +2927,186 @@ def plot_size_trends(rows, title='ABC/AB nets against hidden size'):
     n = {H: (sum(r['H'] == H and r.get('finished', True) for r in rows), sum(r['H'] == H for r in rows)) for H in sizes}
     fig.suptitle(f"{title}: {', '.join(f'{H} units: {done} of {k} nets finished' for H, (done, k) in n.items())}; C4, 6 + 22 held-out loops; "
                  f"every measure from its stage's saved results (blank where a stage has not run)", fontsize=8)
+    return fig
+
+
+def plot_rsa(summary, title=''):
+    """
+    Goal-relative codes by RSA (run_rsa.py): the share s of each goal's code that is goal-minus-origin (1: a vector
+    from the origin; 0: none; -1: goal plus origin), by rank. Panels: origin the place (S1; the move made held fixed,
+    S1m; at corridors); origin the goal before (S2); for 'now', s in each activity space; the regression's shape models
+    for 'now' (unique R^2). Trained net filled with 95% loop-bootstrap intervals, the untrained twin open, planted
+    references grey or coloured. Returns the figure.
+    """
+    setup_style()
+    summary = {n: v for n, v in summary.items() if not n.startswith('_')}
+    ranks = list(next(iter(summary.values())))
+    names = list(summary)
+    style = {'trained': dict(color=NEUTRAL['agent'], mfc=NEUTRAL['agent'], marker='o'),
+             'untrained': dict(color=NEUTRAL['agent'], mfc='white', marker='o')}
+    others = [n for n in names if n not in style]
+    for i, n in enumerate(others):
+        style[n] = dict(color=GOAL_COLORS[i % len(GOAL_COLORS)], mfc='white', marker='s')
+    panels = [('a  origin: place (S1), nodes', 'place', 's', 'ci', 'floor_s'),
+              ('b  origin: place, next move fixed (S1m)', 'place', 's_S1m', None, 'floor_s_S1m'),
+              ('c  origin: place, corridors', 'place', 's_corridors', None, 'floor_s_corridors'),
+              ('d  origin: goal before (S2), nodes', 'preceding', 's', 'ci', 'floor_s')]
+    fig, axes = plt.subplots(1, 6, figsize=(15.5, 3.4))
+    fig.subplots_adjust(left=0.04, right=0.99, bottom=0.3, top=0.82, wspace=0.45)
+    x = np.arange(len(ranks))
+    for ax, (label, origin, key, ci, floor_key) in zip(axes, panels):
+        band = [summary.get('trained', summary[names[0]])[r][origin].get(floor_key) for r in ranks]
+        for j, b in enumerate(band):                   # the planted floor: every location code's s on this behaviour
+            if b is not None and None not in b:
+                ax.fill_between([j - 0.35, j + 0.35], b[0], b[1], color=NEUTRAL['maze'], alpha=0.45, lw=0)
+        for i, n in enumerate(names):
+            off = (i - (len(names) - 1) / 2) * 0.07
+            v = [summary[n][r][origin].get(key) for r in ranks]
+            v = np.array([np.nan if a is None else a for a in v], float)
+            ax.plot(x + off, v, ls='', ms=4, **style[n], label=n)
+            if ci:
+                lo = np.array([np.nan if summary[n][r][origin]['s_ci'][0] is None else summary[n][r][origin]['s_ci'][0] for r in ranks])
+                hi = np.array([np.nan if summary[n][r][origin]['s_ci'][1] is None else summary[n][r][origin]['s_ci'][1] for r in ranks])
+                ax.vlines(x + off, lo, hi, color=style[n]['color'], lw=0.8)
+        ax.axhline(0, color=NEUTRAL['reference'], lw=0.6, ls='--')
+        ax.axhline(1, color=NEUTRAL['reference'], lw=0.6, ls=':')
+        ax.set_xticks(x, ranks)
+        ax.set_ylabel('share s')
+        ax.set_title(label, fontsize=7, loc='left')
+    ax = axes[4]
+    spaces = ('s', 's_raw', 's_planes', 's_outside')
+    for i, n in enumerate(names):
+        e = summary[n][ranks[0]]['place']
+        v = np.array([np.nan if e.get(k) is None else e[k] for k in spaces], float)
+        ax.plot(np.arange(4) + (i - (len(names) - 1) / 2) * 0.07, v, ls='', ms=4, **style[n])
+    ax.axhline(0, color=NEUTRAL['reference'], lw=0.6, ls='--')
+    ax.set_xticks(range(4), ['z-scored', 'unscaled', 'in the planes', 'outside'], rotation=30)
+    ax.set_ylabel('share s')
+    ax.set_title(f"e  '{ranks[0]}', origin place, by space", fontsize=7, loc='left')
+    ax = axes[5]
+    models = ('vector', 'direction', 'length', 'saturating', 'egocentric')
+    for i, n in enumerate(names):
+        reg = summary[n][ranks[0]]['place'].get('regression', {})
+        v = np.array([np.nan if reg.get(f'unique_{m}') is None else reg[f'unique_{m}'] for m in models], float)
+        ax.plot(np.arange(len(models)) + (i - (len(names) - 1) / 2) * 0.07, v, ls='', ms=4, **style[n])
+    ax.axhline(0, color=NEUTRAL['reference'], lw=0.6, ls='--')
+    ax.set_xticks(range(len(models)), models, rotation=30)
+    ax.set_ylabel('unique R² of the RDM')
+    ax.set_title(f"f  '{ranks[0]}': shape of the offset code", fontsize=7, loc='left')
+    handles = [plt.Line2D([], [], ls='', ms=4, label=n, **style[n]) for n in names]
+    fig.legend(handles=handles, frameon=False, loc='lower center', ncol=min(len(names), 9), fontsize=7)
+    fig.suptitle(f'{title}: share of each goal\'s code that is goal minus origin, cross-validated distances on held-out '
+                 f'loop halves (1 vector, 0 none, -1 goal plus origin; dotted 1, dashed 0; grey: planted location codes)', fontsize=8)
+    return fig
+
+
+def rsa_net_label(stem):
+    """'RL C1 GRU s2', 'DAgger C1 leaky s2 230u', 'stateful C1 GRU s3', '... clean' from a recording stem"""
+    parts = stem.split('_')
+    arm = {'rl': 'RL', 'dagger': 'DAgger'}.get(parts[0], parts[0])
+    cell = {'gru': 'GRU', 'lstm': 'LSTM', 'leaky': 'leaky'}[parts[2]]
+    seed = next(p for p in parts if p.startswith('s') and p[1:].isdigit())
+    extra = [p[1:] + 'u' for p in parts if p.startswith('h') and p[1:].isdigit()] + (['clean'] if stem.endswith('clean') else [])
+    return ' '.join([arm, parts[1], cell, seed] + extra)
+
+
+def plot_rsa_summary(results, title='', clip=(-1.0, 1.6)):
+    """
+    Goal-relative codes by RSA across nets (run_rsa.py --summary). results: {recording stem: its run_rsa summary}.
+    a: 'now' from the place, every net, grouped and coloured by arm, cell by marker: the net's share s (filled), its
+       untrained twin's (open), the planted floor of that net (grey bar, all 20 location codes), and the verdict.
+    b, c: every rank from the place and from the goal before: each net's s (filled), its twin's (open, small) and its
+       floor's maximum (grey tick), jittered by arm.
+    d: the shape test at 'now' for the agents: the linear and the saturating vector's R^2 beyond move and direction,
+       each against its floor's maximum.
+    Shares are clipped to `clip`; a clipped value is drawn on the edge as a triangle. Returns the figure.
+    """
+    setup_style()
+    arm_of = lambda s: 'rl' if s.startswith('rl_') else s.split('_')[0]
+    cell_of = lambda s: s.split('_')[2]
+    order = sorted(results, key=lambda s: (list(ARM_COLORS).index(arm_of(s)), s))
+    ranks = ['now', 'next', 'next+1', 'next+2']
+    fig = plt.figure(figsize=(15.5, 9.2))
+    gs = fig.add_gridspec(3, 2, height_ratios=[1.15, 1, 0.9], hspace=0.95, wspace=0.18,
+                          left=0.05, right=0.99, bottom=0.12, top=0.93)
+    lo, hi = clip
+
+    def clipped(ax, x, y, **kw):
+        if y is None or not np.isfinite(y):
+            return
+        if lo <= y <= hi:
+            ax.plot(x, y, ls='', **kw)
+        else:
+            kw = dict(kw, marker='^' if y > hi else 'v')
+            ax.plot(x, hi if y > hi else lo, ls='', **kw)
+
+    ax = fig.add_subplot(gs[0, :])
+    gap, xs, x = 0.7, [], 0.0
+    for i, s in enumerate(order):
+        if i and arm_of(s) != arm_of(order[i - 1]):
+            x += gap
+        xs.append(x)
+        x += 1
+    for x, s in zip(xs, order):
+        e, tw = results[s]['trained']['now']['place'], results[s]['untrained']['now']['place']
+        color, marker = ARM_COLORS[arm_of(s)], CELL_MARKERS.get(cell_of(s), 'o')
+        if e.get('floor_s'):
+            ax.fill_between([x - 0.3, x + 0.3], *e['floor_s'], color=NEUTRAL['maze'], alpha=0.5, lw=0)
+        clipped(ax, x - 0.12, e['s'], marker=marker, color=color, ms=6)
+        clipped(ax, x + 0.12, tw.get('s'), marker=marker, color=color, mfc='white', ms=6)
+        verdict = (e.get('verdict') or 'none').replace(', provisional', ', prov.')
+        ax.text(x, hi - 0.04, verdict, rotation=90, ha='center', va='top', fontsize=6.3, color=NEUTRAL['agent'])
+    ax.axhline(0, color=NEUTRAL['reference'], lw=0.6, ls='--')
+    ax.axhline(1, color=NEUTRAL['reference'], lw=0.6, ls=':')
+    ax.set_xticks(xs, [rsa_net_label(s) for s in order], rotation=35, ha='right', fontsize=6.5)
+    ax.set_ylim(-0.2, hi)
+    ax.set_xlim(xs[0] - 0.7, xs[-1] + 0.7)
+    ax.set_ylabel('share s')
+    ax.set_title("a  'now', origin the place: each net (filled) against its untrained twin (open) and its planted floor "
+                 "(grey: 20 location codes on its behaviour); the verdict above", fontsize=7.5, loc='left')
+
+    for col, (origin, label) in enumerate((('place', 'b  every rank, origin the place'),
+                                           ('preceding', 'c  every rank, origin the goal before'))):
+        ax = fig.add_subplot(gs[1, col])
+        for k, rank in enumerate(ranks):
+            for i, s in enumerate(order):
+                arm = arm_of(s)
+                off = (list(ARM_COLORS).index(arm) - 1.5) * 0.18 + (i % 4 - 1.5) * 0.025
+                e = results[s]['trained'][rank][origin]
+                tw = results[s]['untrained'][rank][origin]
+                fl = e.get('floor_s')
+                if fl and fl[1] is not None:
+                    ax.plot([k + off - 0.03, k + off + 0.03], [fl[1]] * 2, color=NEUTRAL['reference'], lw=0.8)
+                clipped(ax, k + off, e['s'], marker=CELL_MARKERS.get(cell_of(s), 'o'), color=ARM_COLORS[arm], ms=4)
+                clipped(ax, k + off + 0.05, tw.get('s'), marker='o', color=ARM_COLORS[arm], mfc='white', ms=2.5, alpha=0.6)
+        ax.axhline(0, color=NEUTRAL['reference'], lw=0.6, ls='--')
+        ax.axhline(1, color=NEUTRAL['reference'], lw=0.6, ls=':')
+        ax.set_xticks(range(4), ranks)
+        ax.set_ylim(lo, hi)
+        ax.set_ylabel('share s')
+        ax.set_title(f'{label}: nets filled, twins open, floor maximum grey', fontsize=7.5, loc='left')
+
+    ax = fig.add_subplot(gs[2, :])
+    agents = [s for s in order if arm_of(s) in ('rl', 'dagger')]
+    for i, s in enumerate(agents):
+        reg = results[s]['trained']['now']['place'].get('regression', {})
+        color = ARM_COLORS[arm_of(s)]
+        for off, key, marker in ((-0.15, 'vector_beyond_direction', 'o'), (0.15, 'saturating_beyond_direction', 's')):
+            v, fl = reg.get(key), reg.get(f'floor_{key}')
+            if fl and fl[1] is not None:
+                ax.plot([i + off - 0.1, i + off + 0.1], [fl[1]] * 2, color=NEUTRAL['reference'], lw=1.2)
+            if v is not None:
+                ax.plot(i + off, v, marker=marker, ls='', color=color, ms=5)
+    ax.set_xticks(range(len(agents)), [rsa_net_label(s) for s in agents], rotation=35, ha='right', fontsize=6.5)
+    ax.set_ylabel('R² beyond move\nand direction')
+    ax.set_title("d  'now', the shape test: linear vector (circle) and saturating vector (square) against each one's "
+                 "floor maximum (grey); passing needs either above its own floor", fontsize=7.5, loc='left')
+    handles = [plt.Line2D([], [], ls='', marker='o', color=ARM_COLORS[a], label=ARM_NAMES[a]) for a in ARM_COLORS]
+    handles += [plt.Line2D([], [], ls='', marker=m, color=NEUTRAL['agent'], mfc='white', label=c)
+                for c, m in (('GRU', 'o'), ('LSTM', 's'), ('leaky', '^'))]
+    fig.legend(handles=handles, frameon=False, loc='lower center', ncol=len(handles), fontsize=7)
+    fig.suptitle(f'{title}: the share s of each goal\'s code that is goal minus origin, cross-validated distances on '
+                 f'held-out loop halves, no plane, no place removed (1 vector, 0 none, -1 goal plus origin)', fontsize=8)
     return fig
 
 # %%

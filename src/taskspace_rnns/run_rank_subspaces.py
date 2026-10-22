@@ -17,10 +17,16 @@ Writes data/results/rank_subspaces_<rollout stem>_<window>_place_<removed|kept>.
 With place kept, a map at a rank that place predicts (e.g. 'now' late in a leg) can be place alone:
 those results also carry the map a pure place code gives on the same samples, fitted the same way.
 
+--compare draws, from saved results only, the rank maps of several rollouts, each beside its untrained
+twin (<stem>_untrained.npz, run the same way), for --window and --keep_place:
+figures/rank_subspaces/<date>_compare_<name>_<window>_place_<...>.
+
 Example:
     python run_rank_subspaces.py data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --window mid
     python run_rank_subspaces.py data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --window late --keep_place
     python run_rank_subspaces.py data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --grid
+    python run_rank_subspaces.py data/rollouts/rl_C1_gru_Lnew_s{2,3}_slip.npz --window mid --compare --name rl
+    python run_rank_subspaces.py <rl, dagger, stateful, window rollouts> --window mid --compare --by_arm --name arms
 """
 # %%
 import argparse, datetime, json
@@ -137,12 +143,48 @@ def load_results(rollout):
     return results
 
 
+def activity_norm(rollout, maze, window, remove_place):
+    """Root of the total variance of the activity the rank vectors were fitted to, on the window's samples:
+    the place residual, or centred activity with place kept. A rank's vectors over it are its size relative
+    to the recording's own activity, which an untrained net has 4-34 times smaller after place (C1, 2026-10-22)"""
+    record = dict(np.load(rollout, allow_pickle=True))
+    mask = R.leg_window_mask(record, window)
+    H = record['h'][mask].astype(float)
+    if remove_place:
+        H = R.place_residual(H, R.F.input_place(record)[mask], maze['n_places'])
+    return float(np.sqrt(H.var(0).sum()))
+
+
+def compare_pairs(rollouts, maze, window, remove_place):
+    """(label, net's results, its untrained twin's results) per rollout, for plot_rank_maps_by_net; each
+    results dict also carries its recording's activity_norm"""
+    from taskspace_rnns.plotting import run_args, task_counts, loop_counts_title
+    from taskspace_rnns.run_lag_code import run_dir_of, twin_of
+    pairs = []
+    for rollout in rollouts:
+        twin = twin_of(rollout)
+        found = [load_results(r).get((window, remove_place)) for r in (rollout, twin or rollout)]
+        if twin is None or any(res is None for res in found):
+            raise FileNotFoundError(f'{rollout} and its twin need {variant(window, remove_place)} results first')
+        found = [dict(res, activity_norm=activity_norm(r, maze, window, remove_place))
+                 for res, r in zip(found, (rollout, twin))]
+        run_dir = run_dir_of(rollout)
+        pairs.append((f'{run_dir.name}\n{loop_counts_title(task_counts(run_args(run_dir)))}', *found))
+    return pairs
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description='Xie-style rank-subspace analysis of one rollout')
-    parser.add_argument('rollout', help='data/rollouts/<run>_<policy>.npz')
+    parser.add_argument('rollout', nargs='+', help='data/rollouts/<run>_<policy>.npz; several with --compare')
     parser.add_argument('--window', default='late', choices=list(R.WINDOWS))
     parser.add_argument('--keep_place', action='store_true', help='do not remove place from activity')
     parser.add_argument('--grid', action='store_true', help='draw the rank maps of every variant run')
+    parser.add_argument('--compare', action='store_true',
+                        help='draw the saved rank maps of every rollout given beside its untrained twin')
+    parser.add_argument('--name', default='nets', help='--compare: the figure name')
+    parser.add_argument('--by_arm', action='store_true',
+                        help="--compare: one page for the arms, rollouts grouped by their run's arm, each arm's first "
+                             "rollout drawn as maps")
     parser.add_argument('--n_perm', type=int, default=10000)
     parser.add_argument('--n_splits', type=int, default=100)
     parser.add_argument('--n_shuffle', type=int, default=50)
@@ -158,13 +200,24 @@ if __name__ == '__main__':
     args = parse_args()
     paths = return_paths()
     maze = build_maze(args.maze)
-    stem = Path(args.rollout).stem
+    rollout = args.rollout[0]
+    stem = Path(rollout).stem
     stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M')
     from taskspace_rnns.plotting import plot_rank_subspaces, plot_rank_maps_by_window, save
+    if len(args.rollout) > 1 and not args.compare:
+        raise SystemExit('several rollouts need --compare')
 
-    if args.grid:
-        record = dict(np.load(args.rollout, allow_pickle=True))
-        fig = plot_rank_maps_by_window(load_results(args.rollout), maze,
+    if args.compare:
+        from taskspace_rnns.plotting import plot_rank_maps_by_net, plot_rank_by_arm
+        pairs = compare_pairs(args.rollout, maze, args.window, not args.keep_place)
+        if args.by_arm:                 # the arm is the run id's first field: rl, dagger, stateful, window
+            fig = plot_rank_by_arm(pairs, [Path(r).stem.split('_')[0] for r in args.rollout], maze, title=args.name)
+        else:
+            fig = plot_rank_maps_by_net(pairs, maze, title=args.name)
+        name = f'{stamp}_compare_{args.name}_{variant(args.window, not args.keep_place)}'
+    elif args.grid:
+        record = dict(np.load(rollout, allow_pickle=True))
+        fig = plot_rank_maps_by_window(load_results(rollout), maze,
                                        place_part_maps(record, maze, args.n_perm), title=stem)
         name = f'{stamp}_{stem}_maps_by_window'
     else:
@@ -172,7 +225,7 @@ if __name__ == '__main__':
         out = paths['results'] / f'rank_subspaces_{name}'
         if out.with_suffix('.npz').exists():
             raise FileExistsError(f'{out}.npz exists; results are never overwritten')
-        record = dict(np.load(args.rollout, allow_pickle=True))
+        record = dict(np.load(rollout, allow_pickle=True))
         res = analyse(record, maze, args.window, not args.keep_place, args.n_perm, args.n_splits,
                       args.n_shuffle, args.n_folds, args.n_ensemble)
         np.savez_compressed(out.with_suffix('.npz'), **res)
