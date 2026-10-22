@@ -58,8 +58,10 @@
 - **Observers** (window, stateful): her full-knowledge oracle walks the episode, with a random move
   1/6 of the time, as in training. The walk depends only on the seed, so it is the same in every
   column; only the network's predictions change.
-  - Each node gets a halo in the cell's colour, with opacity equal to the predicted probability that
-    the next reward is there.
+  - Each node gets a halo in the cell's colour, with opacity 0.85 times the predicted probability
+    that the next reward is there.
+  - The next-reward head has 9 outputs. On the 8-node maze the softmax over them is cut to the 8
+    nodes, so the predictions sum to at most 1.
   - The strip below is that probability on the true goal.
   - The window net's state is the last of the 25-step window ending at each step, from zeros, as in
     her readout; the stateful net runs through the whole episode.
@@ -116,16 +118,17 @@ All in `tests/test_animate.py` and `tests/test_rank_subspaces.py`.
 | frame state | a goal is marked found exactly from the step after its first reward; the trail is the last 8 input places; the target is the recorded one |
 | milestones | read correctly from a history: untrained, 1M, plateau, gate, final |
 | renders | both animations write a file; the rank-subspace one with place removed and kept |
+| decoded memory refused | `--decoded`, the planned view of decoded goal memory, raises an error until the decoders have been run on real nets |
 | by period | a period's held-out loop is that period's own; the default is the first period |
 | shared checkpoints | the nearest checkpoint in log steps: 3M becomes 2M, and a target past the end becomes the last checkpoint, once |
 | DAgger acts | by its action head; its record has move probabilities and no value |
-| the observer's walk | identical at two checkpoints, while the predictions differ; predictions are distributions over the nodes |
+| the observer's walk | identical at two checkpoints, while the predictions differ; predictions have one entry per node and sum to at most 1 |
 | shortest-move strip | at nodes only, NaN on corridors; with uniform probabilities it is the share of moves on a shortest path |
 | by-period renders | RL, DAgger and window nets on ABC/AB each write a file |
 | the fit leaves the loop out | no step of the animated loop is in the fit; every other step is as in the third's mask |
 | leg mean | the running mean resets after each reward |
 | alignment | the similarity transform recovers a known scale, rotation, reflection and shift exactly |
-| projections land | on the planted conveyor, with one loop left out, that loop's mid-leg projections fall on their goals' nodes. Place removed: 0.56–0.66 (chance 0.11). Place kept, on a conveyor without a place code: 0.57–0.80. Node maps lie within 0.3 of the maze's nodes, which are 2 apart |
+| projections land | on the planted conveyor, with one loop left out, that loop's mid-leg projections fall on their goals' nodes. Only now, next and next+1 are asserted, at > 0.4; next+2 has the weakest planted gain. Measured for those three: place removed 0.56–0.66 (chance 0.11); place kept, on a conveyor without a place code, 0.57–0.80. Node maps of all four ranks lie within 0.3 of the maze's nodes, which are 2 apart |
 
 ## In the code
 
@@ -135,6 +138,9 @@ All in `tests/test_animate.py` and `tests/test_rank_subspaces.py`.
   `plot_period_animation`.
 - `src/taskspace_rnns/analysis/rank_subspaces.py`: `fit_projection`, `project`, `similarity`,
   `apply_similarity`.
+- Options: `--loop`, the held-out loop, 0 by default; `--seed`, the start and sampling seed;
+  `--window`, the fitted third, mid by default; `--fps`, the rank-subspace animation's frames per
+  second, 5 by default; `--out`, the file; `--decoded`, refused.
 - Commands:
   - `python -m taskspace_rnns.animate trained_models/<run>`;
   - `python -m taskspace_rnns.animate trained_models/<run> --subspaces data/rollouts/<run>_slip.npz --loop 39 [--keep_place]`;

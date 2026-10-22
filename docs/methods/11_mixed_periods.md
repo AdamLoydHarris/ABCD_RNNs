@@ -1,7 +1,9 @@
 # 11. Two loop lengths in one network (ABC/AB)
 
-**Status:** used on 15 C4 nets: DAgger GRUs and LSTMs at 57 and 112 training loops, RL GRUs and
-LSTMs at 112, and three observers (window GRU s2 and s3, stateful GRU s2) as nets that never act.
+**Status:** used on 31 C4 nets. First on 15 at 128 units: DAgger GRUs and LSTMs at 57 and 112
+training loops, RL GRUs and LSTMs at 112, and three observers, window GRU s2 and s3 and stateful GRU
+s2, as nets that never act. Then on the 16 size and curriculum nets, DAgger and RL GRUs in seeds 2
+and 3: at 64, 256 and 512 units, and at 128 units started from the weights of ABC-only specialists.
 - Stage A, shared or separate, 2026-10-15; readouts that need no separate planes added 2026-10-16
   (v2).
 - Stage B, the mechanism by period, 2026-10-16.
@@ -10,7 +12,13 @@ LSTMs at 112, and three observers (window GRU s2 and s3, stateful GRU s2) as net
 - Task structure, the poster's units more or less active in one structure, with a context swap,
   2026-10-16.
 - Results: [`../RNN_LOG.md`](../RNN_LOG.md), 2026-10-15 and 2026-10-16.
-- Stage D (lag code and untrained baseline) follows.
+- The 16 size and curriculum nets: stages A, B and C, gating, task structure and the ablation,
+  2026-10-20 and 2026-10-21; log, 2026-10-20 23:05 to 2026-10-21 14:50. Their gating was rerun as v3b
+  for 12 of them after stage A, 2026-10-21 14:45.
+- Stage D: the lag code by period ran on the 15 C4 nets on 2026-10-19 and 2026-10-20, on held-out and
+  training-loop recordings, and on the size and curriculum nets with the rest of their battery; see
+  [08](08_other_readouts.md). The untrained twins it compares against exist since 2026-10-16, as
+  described under the untrained net below.
 
 ## In plain language
 
@@ -356,7 +364,9 @@ Versions: stage C v1, isotropic control axes; v2 adds the matched axes; v3 corre
 and v2 computed $(h - o)\cdot u$ with $o$ a projection value, so they mirrored each projection about
 $o \sum_i u_i$ instead of $o$; the projections were unaffected. Gating v1, random units unmatched; v2
 matched units, 'other', per-unit gates, the synthesis and the LSTMs; v3 the loading and variance
-controls.
+controls. Gating v3b is v3 rerun, 2026-10-21 14:45, on the 12 size and curriculum nets whose gating
+had finished before their stage A result existed: their v3 synthesis lacks stage A's tuning shares,
+and v3b carries them.
 
 ## Task structure: units more or less active in one period
 
@@ -596,11 +606,11 @@ python -m taskspace_rnns.run_periods trained_models/<run> --tag v1
 python -m taskspace_rnns.run_periods trained_models/<run> --extend v1 --tag v2
 python -m taskspace_rnns.run_periods trained_models/<run> --mechanism --tag v2
 python -m taskspace_rnns.run_periods --figure --tag v2; python -m taskspace_rnns.run_periods --figure --mechanism --tag v2
-python -m taskspace_rnns.run_periods trained_models/<run> --event --tag v2
-python -m taskspace_rnns.run_periods --event --planted upshift both recency --tag v2
+python -m taskspace_rnns.run_periods trained_models/<run> --event --tag v3
+python -m taskspace_rnns.run_periods --event --planted upshift both recency --tag v3
 python -m taskspace_rnns.run_periods trained_models/<run> --gating --tag v3
 python -m taskspace_rnns.run_periods --gating --planted gate_unit gate_input --tag v3
-python -m taskspace_rnns.run_periods --figure --event --tag v2; python -m taskspace_rnns.run_periods --figure --gating --tag v3
+python -m taskspace_rnns.run_periods --figure --event --tag v3; python -m taskspace_rnns.run_periods --figure --gating --tag v3
 python -m taskspace_rnns.rollout trained_models/<run> --untrained; python -m taskspace_rnns.rollout trained_models/<run> --untrained --split train
 python -m taskspace_rnns.run_periods trained_models/<run> --structure --tag v2
 python -m taskspace_rnns.run_periods --structure --planted context no_context --tag v2
@@ -608,3 +618,7 @@ python -m taskspace_rnns.run_periods --figure --structure --tag v2
 python -m taskspace_rnns.run_periods --structure --performance --tag v2
 python -m taskspace_rnns.run_periods trained_models/<run> --structure --ablation --tag v1; python -m taskspace_rnns.run_periods --figure --structure --ablation --tag v1
 ```
+
+Current tags, over the 31 nets: stage A v2 and stage B v2, with 6 planted modes each; stage C v3, on
+the 28 agents and the 3 planted modes; gating v3, with v3b for 12 size and curriculum nets; task
+structure v2; the ablation v1.

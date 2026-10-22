@@ -74,8 +74,11 @@ different thirds of each leg.
   $$\frac{s_1^2 + s_2^2}{\sum_i s_i^2},$$
 
   with $s_i$ the singular values of $\beta_k$.
-  - Nine centred one-hot vectors span 8 equal dimensions, so a one-hot code gives 2/8 = 0.25.
-  - A planted maze map gives 0.99.
+  - Nine centred one-hot vectors span 8 equal dimensions, so an exact one-hot code gives 2/8 =
+    0.25. A planted one-hot, a random pattern per node, measures 0.32 in the log of 2026-10-13.
+  - A planted maze map measures 0.99 there. `tests/test_mechanism.py::test_goal_dimensions_tell_a_map_from_a_one_hot`
+    asserts only > 0.95 for the map and < 0.5 for the one-hot, on 'now' fitted by
+    `connectivity.rank_basis`.
   - In the 12-panel figures it is the variance-explained curve at 2.
 
 ### Geometry between ranks
@@ -183,10 +186,15 @@ different thirds of each leg.
 
 **The twin.**
 - Every recording is run a second time as its untrained twin: the run's step-0 checkpoint, driven
-  with the inputs the trained net saw (`rollout.py --untrained`, [05](05_recordings.md)).
+  with the inputs the trained net saw. It is made by `rollout.py --untrained`, as in
+  [05](05_recordings.md#the-untrained-twin).
+- For a curriculum run, started with `--init_from`, the twin is the source run's step-0
+  checkpoint, since its own step 0 is the source's trained net.
 - Behaviour, samples and inputs are identical; only the weights differ.
-- The stateful and window nets of a cell and seed share their step-0 weights and inputs. Their
-  twins are therefore one recording, to float16 precision.
+- The stateful and window nets of a cell and seed share their step-0 weights and inputs.
+  - Their twins are equal over the first 25 steps, to 6e-8.
+  - After that the window twin, driven window by window, forgets everything older than its window.
+    The two differ by at most 4.9e-4, under 0.6% of the activity's s.d.
 
 **Scale.**
 - A twin's activity is 3.8–17 times smaller than its net's in root total variance, and 4.7–34 times
@@ -205,6 +213,14 @@ different thirds of each leg.
 - A rank is learned beyond the twin when two things both exceed the twin's:
   - its place-removed decoder;
   - its smallest first angle to another rank.
+- **Audit, 2026-10-22 evening: the rule has no margin.**
+  - **next+2.** Applied literally to the 12 C1 nets, it counts next+2 as learned in 7 of 12: their decoders exceed
+    the twins' by up to +0.08, and every angle exceeds the twin's.
+  - **'next'.** It counts 'next' as not learned in the stateful GRU s3, whose angle is 48.9° against the twin's
+    49.3°.
+  - **The log's reading** of 2026-10-22, 'now', 'next' and next+1 learned in every arm and next+2 at the twin's
+    level, also used size. next+2's size is below the twin's in all 12.
+  - **Open:** a margin, or size as a third criterion.
 - A map counts only where the twin has none.
 - The map test is weak on small codes. It passes small, distorted layouts: the twins' 'next',
   decoded at 0.14–0.22 with size 0.13–0.18, passes p ≤ 0.0125 in 7 of 12. So 'next' is read from
@@ -265,7 +281,8 @@ Real-network caveat, for interpretation:
 ## In the code
 
 - `src/taskspace_rnns/analysis/rank_subspaces.py`:
-  - samples and geometry: `leg_window_mask`, `rank_vectors`, `rank_geometry`, `place_part`;
+  - samples and geometry: `leg_window_mask`, `late_leg_mask`, `ahead_columns`, `place_residual`,
+    `rank_vectors`, `rank_geometry`, `place_part`;
   - controls and the map test: `split_half_control`, `rank_shuffle_null`, `map_procrustes`;
   - decoders: `decode_logistic`, `BottleneckDecoder`, `train_bottleneck`, `decode_bottleneck`,
     `cross_rank_matrix`.
@@ -273,8 +290,14 @@ Real-network caveat, for interpretation:
   `participation_ratio`.
 - `src/taskspace_rnns/run_rank_subspaces.py`: one rollout → `data/results/` and a figure.
   - Options: `--window early|mid|late`, `--keep_place`; `--grid` draws the maps-by-window page.
+  - `--maze 8node` for a recording on the 8-node maze; the default is `full`. No 8-node recording
+    has been analysed so far.
+  - Counts, at their defaults: `--n_perm` 10,000 map-test relabellings, `--n_splits` 100 split
+    halves, `--n_shuffle` 50 rank shuffles, `--n_folds` 10 and `--n_ensemble` 10 bottleneck
+    decoders per fold.
   - `--compare` with several rollouts draws their saved results beside their twins: `compare_pairs`,
     with `activity_norm`. Add `--by_arm` for the arms page and `--name` for the figure name.
+    `run_lag_code.twin_of` finds each twin.
   - Batch: `sbatch/rank_subspaces.sbatch`, with `RANK_ARGS` for the options. For many recordings:
     a runs file through `sbatch/train_array.sbatch`, e.g. `sbatch/runs_rank_subspaces_arms_v1.txt`.
 - `src/taskspace_rnns/plotting.py`:
@@ -283,3 +306,6 @@ Real-network caveat, for interpretation:
 - The pages' smoke tests: `tests/test_rank_subspaces.py::test_page_by_net_shows_each_rows_numbers` and
   `::test_page_by_arm_shows_each_arm`. They draw a planted conveyor beside a planted place code and
   check that each page shows its rows' own numbers.
+  - Their results carry no `activity_norm`, so the pages draw raw sizes there.
+  - The size normalisation is therefore untested. `activity_norm` and `compare_pairs` run in no
+    test, and `rank_size` runs only without a norm, its values unchecked.

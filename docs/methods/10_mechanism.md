@@ -1,8 +1,11 @@
 # 10. How the conveyor is read, kept, learned and needed
 
-**Status:** used, on C1 GRU s2, C2 GRU s3 and the passing leaky net (C1, H 230, backprop 64), all
-on 2026-10-12. Results: [`../RNN_LOG.md`](../RNN_LOG.md), 2026-10-12. The rank planes and oblique
-coordinates are those of [09](09_connectivity.md).
+**Status:** used. The readout, update terms, weight change, lesions, vector or move, steering and
+goal information ran on C1 GRU s2, C2 GRU s3 and the passing leaky net, C1 with 230 units and
+backprop 64, on 2026-10-12. The objective comparison ran on 10 C1 nets on 2026-10-13: RL GRU s2,
+and GRU s2, GRU s3 and leaky s2 of each supervised arm. Results: [`../RNN_LOG.md`](../RNN_LOG.md),
+2026-10-12 and 2026-10-13. The rank planes and oblique coordinates are those of
+[09](09_connectivity.md).
 
 ## In plain language
 
@@ -292,7 +295,7 @@ Measured 2026-10-12 (`tests/test_mechanism.py`):
 | update terms, location | 1.00, 0.00, 0.00, −0.01; step −0.01; trajectory 1, 0, 0 | within 0.15 of the prediction |
 | update terms, moves added up | 1.00, 0.01, 0.00, −1.06; step −1.06; trajectory 1, −1.06, 1.06 | within 0.15 |
 | update terms, difference of places | 1.00, 1.01, −1.01, −0.01; step −1.01; trajectory 1, −1.01, 1.01 | within 0.15 |
-| a stored goal | location and vector are both maps of the current goal, so the fitted 'now' plane mixes them: place/goal ratio 0.50, gains halved (1, 0.51, −0.50, −0.02) | ratio between 0.3 and 0.7 (location below 0.1, vector modes 0.9–1.1) |
+| a stored goal | location and vector are both maps of the current goal, so the fitted 'now' plane mixes them: place/goal ratio 0.50, gains halved (1, 0.51, −0.50, −0.02) | ratio between 0.3 and 0.7 (location below 0.1, the 'place' vector mode 0.9–1.1; the 'move' mode is not tested) |
 | plane contents | location code: own-goal terms only (others < 0.1); vector 'now': place term −1 | as measured |
 | readout | a head moving towards the goal from 'now': KL 0.84 for 'now', ≤ 0.09 for random planes, shortest-path probability 0.86 → 0.35, direction cosines 1.00. A head reading 'next': KL 0.61 for 'next' only | KL > 0.4 for the read plane, < 0.2 for all others |
 | weight change | rank-8 change inside the span: participation ratio 7.4, shares > 0.9, p < 0.01; random change: chance, p > 0.05 | as measured |
@@ -337,6 +340,9 @@ with a place/goal ratio well below 1. The trained GRUs' ratios are 0.91 and 1.00
   `src/taskspace_rnns/run_objective.py <run_dir> … --tag v1` writes
   `data/results/objective_<run>_v1.{npz,json}` and one figure,
   `figures/mechanism/<date>_objective_v1` (`plotting.plot_objective`).
+- `run_vector_or_action`, `run_steering` and `run_goal_information` take `--policy`, default `slip`:
+  each net's recording is `data/rollouts/<run>_<policy>.npz`. `run_objective` has no `--policy`: it
+  reads `<run>_slip.npz` for RL and DAgger nets and `<run>_oracle.npz` for the observers.
 - `src/taskspace_rnns/run_mechanism.py`: all of it for one net, about 1–2 minutes on 2 threads.
 
   ```
@@ -346,5 +352,6 @@ with a place/goal ratio well below 1. The trained GRUs' ratios are 0.91 and 1.00
 
   It writes `data/results/mechanism_<run>_<tag>.{npz,json}` and
   `figures/mechanism/<date>_<run>_<tag>.{png,pdf}` (`plotting.plot_mechanism`).
+  `--rollout` is required; `--n_samples`, default 2,000, sets the hold steps for the update terms.
 - **Versions.** `_v1` (C1 only) removed every plane from the place code and had no step or
   trajectory reference. `_v2` is current.

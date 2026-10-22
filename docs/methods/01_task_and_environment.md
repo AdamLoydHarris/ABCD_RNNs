@@ -52,6 +52,11 @@
   - On a corridor the chosen action is ignored, and the agent continues the way it entered. So a
     node-to-node move always takes two steps.
 - **Distances.** Shortest paths between places, by breadth-first search over these moves.
+  - The search may turn back on a corridor, which `step` forbids. Distances from a node are exact,
+    and so are the oracle's choices and the leg tests of [04](04_evaluation.md).
+  - A distance from a corridor can be 2 steps short. The Opus review, in the log of 2026-10-21,
+    found goal progress's remaining steps short on 3–9% of samples in the slip and oracle
+    recordings.
 
 ### Reward and episodes
 
@@ -102,14 +107,19 @@
 
 A one-goal condition, T1, is used only by the tests.
 
+S3 is also the curriculum's first stage. Wave 11 trains S3 nets, and wave 12 starts C4 nets from
+them, as in [03](03_training.md).
+
 ### Oracles
 
 - **Full-knowledge oracle.** It knows the loop and moves along a shortest path to the current
   goal, breaking ties at random.
   - With noise level 6, one action in 6 is replaced by a random one. This ports Eckert's
     `get_policy_action` to the maze graph.
-  - Noiseless, it gives each test's reward ceiling: about 26.3 rewards per 100 steps on held-out
-    ABCD loops.
+  - Noiseless, it gives each run's reward ceiling on held-out ABCD loops: 26.3–27.0 rewards per
+    100 steps, depending on the run's seed.
+  - Each run computes it once, on 256 held-out episodes from its evaluation stream, seeded at the
+    run's seed plus 10,000.
 - **Belief oracle.** It knows only the goals found so far in this episode and the condition's
   possible periods.
   - If its target is known, it takes a shortest path to it.
@@ -130,6 +140,7 @@ A one-goal condition, T1, is used only by the tests.
 | loops, training / held out | ABCD 605 / 151; ABCDE 2,419 / 605; ABC 90 / 22; AB 22 / 6 |
 | task levels | 5, 35, 100, 250, new (all training loops) |
 | oracle noise | 1 action in 6 random (her rule); 0 for the ceiling |
+| ABCD ceiling, rewards/100 | seed 0: 26.27; seed 1: 26.60; seed 2: 26.97; seed 3: 26.83 |
 
 ## Synthetic checks
 
@@ -148,7 +159,7 @@ arrival only fixed it (2026-09-29).
 
 ## In the code
 
-- `src/taskspace_rnns/maze_env.py`: `build_maze`, `MazeEnv` (`reset`, `step`, `oracle_actions`),
-  `BeliefOracle`.
+- `src/taskspace_rnns/maze_env.py`: `MAZES`, `ACTIONS`, `build_maze`, `MazeEnv` (`reset`, `step`,
+  `oracle_actions`), `BeliefOracle`.
 - `src/taskspace_rnns/tasks.py`: `enumerate_loops`, `split_loops`, `make_task_set`,
-  `sample_tasks`, `CONDITIONS`, `LEVELS`.
+  `sample_tasks`, `CONDITIONS`, `LEVELS`, `SPLIT_SEED`, `TEST_FRAC`.

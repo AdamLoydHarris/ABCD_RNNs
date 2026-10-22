@@ -7,8 +7,17 @@
 | record | where |
 |---|---|
 | method | [methods 13](methods/13_rsa.md) |
-| dated record | the log, 2026-10-22 |
-| review | Postscript 1 of [the Opus review](REVIEW_2026-10-19_opus.md) |
+| dated record | the log, 2026-10-22, and its docs-audit entry of 2026-10-22 evening |
+| review | Postscripts 1 and 2 of [the Opus review](REVIEW_2026-10-19_opus.md) |
+
+**Corrections, 2026-10-22 evening,** from the docs audit; the numbers below are the corrected ones:
+- **Where the code lives.** The first version said 95–98% of the 'now' interaction lies in the rank planes. That was a
+  ratio per dimension: the distances are averaged per unit, over 8 dimensions inside the planes and over all units
+  outside them. The share of the interaction inside the planes is 0.56–0.74, so 26–44% lies outside them.
+- **The twin.** 'now' beats its twin in $J$ in all 14 agents, but in $s$ in 7 only.
+- **The path trace.** On C1 GRU s2's behaviour only the twin rejects it.
+- **The unscaled check.** In the v2 JSON files and per-net figures it was a copy of the z-scored one. Commit `0e89eef`
+  fixes `run_rsa.py`. No verdict used it.
 
 ## The questions
 
@@ -28,7 +37,7 @@ The test we had, `connectivity.goal_vs_place`, could not settle questions 2 and 
 
 | question | answer |
 |---|---|
-| is the 'now' vector an artefact? | no. With no plane and nothing removed, 'now' is goal-relative in the whole population of all 14 agents. It holds against planted location codes on each net's own behaviour, against each net's untrained twin, and with the next move held fixed. 95–98% of it lies in the rank planes |
+| is the 'now' vector an artefact? | no. With no plane and nothing removed, 'now' is goal-relative in the whole population of all 14 agents. It holds against planted location codes on each net's own behaviour and with the next move held fixed. It beats each net's untrained twin in $J$ in all 14, and in $s$ in 7: the clean pair's twins have no measurable goal code, and the DAgger leaky net's $s$ is below its twin's. 56–74% of it lies in the 8 rank-plane dimensions |
 | is it a vector, with length? | in 10 of the 14 agents, linear or saturating: firm in 5 RL nets and provisional in 5. The other 4 hold the direction to the goal without its length: two LSTMs and the two leaky nets |
 | do the passive observers hold it? | no. In all 6 observers 'now' holds the goal's location: the share is at their floor and below their own twins' |
 | do the further planes hold a vector from the place? | not at next and next+1: none in 20 of 22 RL net-ranks. At next+2, the goal just left, a vector or partial vector points back to it in 5 of 11 RL nets |
@@ -120,9 +129,14 @@ net. They pass every other check but neither shape form, so their 'now' holds th
 
 Every verdict other than none rests on a measurable goal code: the goal-moved interval is above 0 in 54 of 54.
 
-**Where the code lives.** For 'now' in the 14 agents, 95–98% of the interaction lies in the 8 rank-plane dimensions.
-The planes are fitted on one half of the loops and read on the other. The share outside the planes is no higher than
-the twins', so there is no goal-relative copy outside them. That does not test a location copy.
+**Where the code lives.** The planes are fitted on one half of the loops and read on the other.
+- **Inside the planes.** For 'now' in the 14 agents, 56–74% of the interaction lies in the 8 rank-plane dimensions,
+  out of 128 units, or 230 in the leaky net.
+- **Per dimension.** The planes carry 20–46 times as much as the rest.
+- **Outside the planes.** The other 26–44% is spread over the remaining 120 or more dimensions. In 3 of the 14
+  agents that outside share is larger than the twin's: the clean pair and C1 LSTM s2.
+
+So the RSA cannot exclude a weak goal-relative component outside the planes, and it does not test a location copy.
 
 **Planted references through the same runner,** on the C1 GRU s2 and C2 GRU s3 behaviours, `rsa_*_v2planted`:
 
@@ -132,7 +146,7 @@ the twins', so there is no goal-relative copy outside them. That does not test a
 | move | none, keeping 0.28 and 0.34 of its $J$ with the move fixed |
 | leg vector in 'next' | vector, provisional, from the goal before |
 | 'next' plus the place | sum |
-| path trace | none |
+| path trace | none on both behaviours. On C1 GRU s2's only the twin rejects it: it beats the floor, keeps 0.88 of its $J$ with the move fixed, and passes the saturating form, 0.0056 against 0.0043, while its $J$ lies below the twin's, −0.016 to −0.011. On C2 GRU s3's it also fails the shape |
 
 ## What this changes
 
@@ -141,7 +155,7 @@ the twins', so there is no goal-relative copy outside them. That does not test a
 | 'now' holds the vector to the goal: review B2 | provisional: one net per condition, with a plane fitted in-sample | established as a population code: firm in 5 RL nets, provisional in 5, a direction without length in 4 |
 | the vector is there because the net acts: review C6 | provisional | stronger: 14 agents against 6 observers, plane-free and against twins. Still confounded, because the observers lack the previous-move input |
 | the further planes hold locations | a floor argument on one planted net | for next and next+1, supported across 20 nets; next+2 and the leg component are new |
-| no copy of the goal outside 'now': review C4 | provisional | unchanged: no goal-relative copy outside the planes, but a location copy is not tested |
+| no copy of the goal outside 'now': review C4 | provisional | unchanged. 26–44% of $J$ lies outside the planes, spread over 120 or more dimensions; whether that is a second copy is not tested, nor is a location copy |
 
 The vector test's own conditions also changed:
 - **The planes in every plane-based runner are fitted on the recording they read.** Fitted on held-out loop halves,
@@ -167,7 +181,7 @@ These are review checks OC18 and OC21, and [methods 09](methods/09_connectivity.
 | what | where |
 |---|---|
 | code | `src/taskspace_rnns/analysis/rsa.py`; the runner `src/taskspace_rnns/run_rsa.py`; figures through `plotting.plot_rsa` and `plotting.plot_rsa_summary`; planted references in `synthetic.plant_rank_code(..., relative=, saturate=)` and `synthetic.plant_trace` |
-| gate | `tests/test_rsa.py`, 14 tests |
-| results | `data/results/rsa_<stem>_v2.{npz,json}` for 20 nets; `rsa_<stem>_v2planted.*` for 2 behaviours; 6 superseded `rsa_*_v1.*` |
-| figures | `figures/rsa/2026-10-22_*_v2.{png,pdf}`, one per net; `figures/rsa/2026-10-22_1616_summary_v2.*` |
+| gate | `tests/test_rsa.py`, 15 tests since `0e89eef` |
+| results | `data/results/rsa_<stem>_v2.{npz,json}` for 20 nets; `rsa_<stem>_v2planted.*` for 2 behaviours; 6 superseded `rsa_*_v1.*`. In the v2 JSON files `s_raw` and `floor_s_raw` repeat the z-scored values; the npz rows of space `raw` hold the true unscaled ones, for example 'now' 0.989 against 0.855 z-scored in RL C1 GRU s2 |
+| figures | `figures/rsa/2026-10-22_*_v2.{png,pdf}`, one per net, whose panel e draws the z-scored value again as "unscaled"; `figures/rsa/2026-10-22_1616_summary_v2.*`, which does not use it |
 | rerun | `python -m taskspace_rnns.run_rsa data/rollouts/<stem>.npz --tag <tag>`, 10–35 minutes per net with its twin and floor, single-threaded, 7 in parallel on 8 CPUs. `--summary --tag <tag>` draws the summary figure; `--table --tag <tag>` prints the verdicts |

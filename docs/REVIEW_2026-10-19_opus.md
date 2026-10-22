@@ -678,3 +678,37 @@ normalisation is provisional, and a saturating vector counts. Their shared numbe
 | C4 | provisional | unchanged | the RSA finds no goal-relative copy outside the rank planes: 2–5% of $J$, with the share no higher than the twin's. It does not test a location copy, which is what C4 needs |
 | C6 | provisional | provisional, with stronger evidence | the agent against observer split holds in a plane-free test against twins, 14 against 6. The missing previous-move input still confounds it |
 | new: the non-now planes | — | no vector from the place at next and next+1; a weak leg-vector component in RL, mechanism open | as in the table above |
+
+---
+
+## Postscript 2, 2026-10-22 evening: corrections from the docs audit
+
+The body and Postscript 1 are unchanged. A read of the docs against the code and the saved results found two numbers in
+Postscript 1 that do not mean what they say.
+
+**The share in the planes.**
+- **Why the numbers were wrong.** `rsa.cv_distances` averages each distance per unit. The plane space has 8
+  dimensions; the outside space keeps all N units, 128 or 230. So "J in the planes", $J_p/(J_p+J_o)$, compared
+  values per dimension.
+- **The correct share** of the interaction inside the planes is $8J_p/(8J_p + N J_o)$. The rows, recomputed from the
+  `rsa_*_v2.npz` files:
+
+| line of Postscript 1 | as written | per dimension | share of $J$ |
+|---|---|---|---|
+| 'now' from the place, agents | 95–98% lies in the rank planes | 0.953–0.979, so the planes carry 20–46× the rest per dimension | 0.56–0.74 in the 14 agents |
+| from the goal before, next+2 relative to next+1 | 87–99% of it in the planes | 0.87–0.99 in 10 of 11 RL nets; 1.04 in the clean C2 GRU s3, whose outside $J$ is below 0 | 0.29–0.83 in those 10; undefined in the clean C2 GRU s3 |
+| C4 | 2–5% of $J$ outside the planes, the share no higher than the twin's | — | 26–44% of $J$ outside, spread over 120 or more dimensions; above the twin's in 3 of 14 agents: the clean pair and C1 LSTM s2 |
+
+**What changes.**
+- **C4 stays provisional.** The RSA no longer argues against a copy outside 'now': it cannot exclude a weak
+  goal-relative component outside the planes, and it still does not test a location copy.
+- **B2 and the non-now planes are unchanged.** $s$ is a ratio within one space, so it is not affected.
+
+**The unscaled check.**
+- In every `rsa_*_v2.json`, `s_raw` repeated the z-scored $s$, because `run_rsa.py` read the z-scored rows for it.
+  The same holds for panel e of the per-net figures.
+- No grade above used it.
+- Commit `0e89eef` fixes it, with a regression test.
+- The true unscaled values are in the npz rows: 'now' 0.77–1.02 in the RL nets, against 0.63–0.92 z-scored.
+
+The log's docs-audit entry of 2026-10-22 evening has the per-net table.

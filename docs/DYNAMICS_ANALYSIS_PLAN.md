@@ -1,5 +1,28 @@
 # Analysing the dynamics of the trained networks — plan
 
+**Status, 2026-10-22.** The plan below is kept as written. This block says which parts are done and
+where their results are. The live next steps are in `HANDOFF_2026-10-13.md` §10.
+
+| planned | state | where |
+|---|---|---|
+| §2 recordings, untrained nets | 82 recordings of held-out or training loops, each with its untrained twin: the step-0 net driven with the trained net's inputs | `rollout.py --untrained`, built 2026-10-16 |
+| §3 lag code and DSR criterion, §4 disentanglement, belt shift | run on 33 nets with their twins, 18 full-maze and 15 C4, then on the 16 size and curriculum nets | log 2026-10-19 12:40 to 2026-10-20 10:30, by size 2026-10-21 04:20; criterion amended 2026-10-19 12:30; `lag_phase_over_ego` added 2026-10-21 09:30 |
+| §3 goal-rank subspaces | the headline is now the mid third, place removed: 12 C1 nets, 3 in each of 4 arms, each beside its untrained twin | log 2026-10-22, afternoon |
+| §5c moving it on at a reward | done in the rank basis, §12 | log 2026-10-12 |
+| §5f causal test | done as lesions | `methods/10_mechanism.md`; by period in stage B, `methods/11_mixed_periods.md` |
+| §8 item 27 | done on C4 with `analysis/periods.py`: stages A–C, gating, the task-structure GLM and the lag code by period. The readouts in `item27.py` never ran | `methods/11_mixed_periods.md`; log 2026-10-15 to 2026-10-21 |
+| §8 item 29 | run on 2026-10-20 and unanswered: the C2 nets ignore the goal index | log 2026-10-20 10:05; Opus review, OC13 |
+| §12c, the observers | their 'next' planes are one-hot, like their 'now'; by RSA they hold no 'now' vector | log 2026-10-22, afternoon; the RSA, log 2026-10-22 |
+
+Open:
+- wave 4, the leaky cell with an energy cost: never run, and superseded with the plan's full grid;
+- single-unit lagged maps, §4: never built;
+- V5 anchoring: built, never run on a trained net;
+- §5a, 5b, 5d and 5e, the dynamics of writing, holding, a lap and slow points: never run;
+- development over the checkpoints, §6: never run;
+- what the failing ungated nets hold, §7: never recorded;
+- C3 and C5: never trained.
+
 Started 2026-09-30. A living plan: sections are marked **built** (code and synthetic check exist),
 **to build**, or **waits for wave 2**. Results go in `RNN_LOG.md`, not here.
 
@@ -146,7 +169,8 @@ This separates "cannot learn it" from "learned something else".
 ## 9. Inference
 
 - **Replicates** are networks: seeds of a cell × condition. The pilot has 2 per cell, so pilot
-  results are descriptive only. Wave 2 has 10.
+  results are descriptive only. Wave 2 and every wave since have 2, seeds 2 and 3. Seeds are added
+  only for the nets behind final claims: log 2026-10-13, evening.
 - **Within a net:** held-out-loop cross-validation, rotation nulls, and the untrained-net baseline.
 - **Across nets:** per-seed points, and tests across seeds. Numbers carry n and their statistic.
 

@@ -1,10 +1,13 @@
 # How the RL agents are trained
 
+Brought up to date with the code and the runs on 2026-10-22.
+
 The formal methods, with equations and parameter tables, are in [methods/03_training.md](methods/03_training.md).
+Every hyperparameter, checked against the args saved by the runs, is in [HYPERPARAMETERS.md](HYPERPARAMETERS.md).
 
 This is exactly what `src/taskspace_rnns/train_a2c.py` does, as run for the pilot (array 3668057,
 2026-09-29). Every number is the code's default unless marked otherwise. The supervised arms are
-described briefly at the end; none has been run yet.
+described briefly at the end. Three of the four ran, in waves 6–8 and 10–12.
 
 ## 1. The task the agent faces
 
@@ -41,12 +44,15 @@ One recurrent layer of 128 units, then two linear readouts from the units' activ
 
 There are four kinds of recurrent layer, and nothing else differs between them:
 
-| cell | update | parameters |
+| cell | update | parameters, C1 |
 |---|---|---|
-| vanilla | h' = tanh(W h + U x + b) | 20,480 |
-| leaky | h' = (1 − a) h + a · tanh(relu(W h + U x + b + noise)), a learned per unit, 0.5 at the start; noise sd 0.05, during training only | 20,480 |
-| GRU | PyTorch's GRU, default settings | 61,440 |
-| LSTM | PyTorch's LSTM, default settings | 81,920 |
+| vanilla | h' = tanh(W h + U x + b) | 19,968 |
+| leaky | h' = (1 − a) h + a · tanh(relu(W h + U x + b + noise)), a learned per unit, 0.5 at the start; noise sd 0.05, during training only | 19,968 |
+| GRU | PyTorch's GRU, default settings | 59,904 |
+| LSTM | PyTorch's LSTM, default settings | 79,872 |
+
+The counts are the recurrent layer's, readouts excluded, for C1's 26 inputs: 21 places, the reward
+and 4 moves. C2's 30 inputs give 20,480, 20,480, 61,440 and 81,920.
 
 ## 3. Tasks: which loops, and how they are chosen
 
@@ -75,9 +81,14 @@ Levels are nested: the 5 loops are among the 35, those among the 100, and so on.
 With "new", loops still repeat over training. 3e8 steps is 937,500 episodes, so each training loop
 is seen about 1,550 times.
 
-**No curriculum.** No staging: every loop in the level is available from the first step, with
-equal probability, for the whole run. The plan allows one to be added, for every cell, only if the
-pilot showed no learning. It did show learning, so there is none.
+**No curriculum, except in wave 12.** No staging: every loop in the level is available from the
+first step, with equal probability, for the whole run. The plan allowed one to be added, for every
+cell, only if the pilot showed no learning. It did show learning, so the RL grid has none.
+
+Wave 12 is the one curriculum. Its 4 runs, DAgger and RL GRUs on C4, start from the weights of the
+finished S3 specialists, which trained on ABC alone, as the mice met AB after 60 ABC-only sessions.
+`--init_from` loads the weights; the optimiser and the step count start fresh, and the run id gets
+`_initS3`.
 
 **Drawing one episode's task:**
 1. pick the number of goals, uniformly from the condition's periods. C1 has only 4; C3 draws 4 or
@@ -151,7 +162,9 @@ the older chunk, and a stopped-and-resumed run matches an uninterrupted one. Abo
 **Network size (option, 2026-10-02).** `--n_hidden` sets the number of units, 128 by default. Vanilla
 and leaky with 230 units have as many parameters as a 128-unit GRU, 60.5k; with 268 units, as many
 as a 128-unit LSTM, 80.5k. Measured with the readouts included, in C1. Run names carry `_h<H>` and
-`_bptt<k>` when these differ from the defaults.
+`_bptt<k>` when these differ from the defaults, `_l2-<β>` with an energy penalty, and
+`_init<condition>` when `--init_from` starts the run from another run's weights. `train_supervised.py`
+has taken `--n_hidden` and `--init_from` too since 2026-10-19.
 
 **Why these batch sizes.** The first version used 128 episodes and 64-step chunks, 8,192 steps per
 update. It made too few updates: no cell learned even a single fixed goal in 1e6 steps. At 32 × 32,
@@ -184,6 +197,8 @@ activity, as in training. Each test draws a fresh set of episodes.
 | known legs on shortest path | legs to goals already found in this episode. Needs memory of where they are. |
 | closure vs matched search | the first leg back to an already-found goal, e.g. the first D→A, against first-lap legs of the same length, which cannot be inferred. Only first-lap legs that start at a goal count, like the closure leg. |
 | gate | pass = known legs ≥ 0.80 on a shortest path, and closure beats matched search at p < 0.05, by permutation within leg lengths |
+| per period | with loops of two lengths, C3 or C4, a test passes only when every period passes on its own; decided 2026-10-13 |
+| the run's verdict | a run passes when more than half of its held-out tests from 0.75 of its budget on pass; decided 2026-10-14 |
 
 After each test the run saves a checkpoint (`checkpoints/step_<n>.pt`) and appends the scores to
 `history.jsonl`. At the end it saves `model.pt`, `history.json` and `training_curve.pdf`.
@@ -210,10 +225,15 @@ A run's seed sets the starting weights, the sequence of training tasks and the s
 tests use a separate random stream, seed + 10,000. The held-out loops come from one fixed seed shared
 by every run.
 
-## 7. The supervised arms (wave 3, not yet run)
+## 7. The supervised arms, run in waves 6–8 and 10–12
 
-Same maze, loops, levels, cells, 32 episodes side by side and 32-step chunks. Only the learning
-signal and who moves the agent differ:
+Wave 3, the full grid planned for them, never ran, and the teacher arm has never been trained. The
+other three ran in smaller waves: 178 finished runs, 70 DAgger, 54 stateful and 54 window.
+
+Same maze, loops, levels, cells and 32 episodes side by side. DAgger and the stateful observer
+update every 32 steps and backpropagate through 64, as `--bptt 64` does in RL. The window observer
+learns from 25-step windows that start from zero activity, and backpropagates through the whole
+window. Beyond that, only the learning signal and who moves the agent differ:
 
 | arm | who moves | the network learns to predict | input |
 |---|---|---|---|
@@ -222,4 +242,6 @@ signal and who moves the agent differ:
 | stateful | her oracle | where the next reward will be, at every step | place + reward |
 | dagger | the network itself | the move of a teacher that knows only the goals found so far | the RL input |
 
-There is no reward-based learning in these arms; the reward appears only as an input.
+There is no reward-based learning in these arms; the reward appears only as an input. The window
+and stateful observers watch her oracle make 1 move in 6 at random, in training, in their tests and
+in their recordings.

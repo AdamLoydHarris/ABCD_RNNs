@@ -3220,6 +3220,63 @@ Job 3788315 completed at 14:39: 12 of 12 v3b gating summaries carry stage A's tu
 of the project is left in the queue; the size grid, the goal-progress battery and the review's section-B pass
 are all in.
 
+## 2026-10-21 (evening) — the Opus review at `f6fa7eb`
+
+Recorded on 2026-10-22 evening from the review files, since the log had no entry for it.
+
+**What.**
+- **The review.** The rubric of 2026-10-19, graded again by Opus on the current state: `docs/REVIEW_2026-10-19_opus.md`.
+- **The comparison.** Fable's review was read blind, then compared: `docs/REVIEW_2026-10-19_opus_vs_fable.md`.
+- **The commit.** Before the review, everything was committed and pushed as `f6fa7eb`, at Adam's request.
+
+**Adam's decisions, widget, 2026-10-21.**
+- The review grades the current state on all the evidence.
+- Fable's review is read blind, then compared.
+- Overturn checks that need no retraining are run.
+- std5, the untrained twin, applies to every claim read off activity.
+- B4a is split into the conveyor, B4a-i, and the full buffer, B4a-ii.
+- A twin-margin verdict counts only if it holds in both normalisations: the absolute R² gain, and the share of the
+  variance place leaves.
+
+**How.**
+- **Code read.** Five readers read every source and test file.
+- **Checks.** OC1–OC16 ran on saved weights, recordings, results and planted codes, with closed-loop reruns where
+  needed. Nothing was retrained.
+- **Suites.** Both ran on `git archive f6fa7eb`: 255 passed.
+- **Where the checks live.** `data/review_checks_opus_2026-10-21/`, gitignored and never committed. Its README maps
+  each check to its claims.
+
+**The grades that change a conclusion.** All 30 are in the comparison file.
+
+| claim | as the log and handoff had it | Opus | evidence |
+|---|---|---|---|
+| B4a-ii, a buffer of every lagged position | held by the DAgger GRUs and the observers | not established in any net | `lag_phase − ego` is −0.001 to −0.236 in all 55 trained fits and +0.02 to +0.07 in every twin. Recounted on 2026-10-22 evening from the 142 lag-code files: negative in all 80 full-maze and C4 ABC fits, −0.265 to −0.001, and positive in every twin, +0.024 to +0.070; the AB fits, scored with P = 3, are left out. The lagged node decoded beyond place, goals, elapsed steps and the last move gains −0.017 to +0.024 in DAgger C1 GRU s2, against +0.15 to +0.29 for a planted buffer, OC10b. As a share of the variance place leaves, 9 of 9 DAgger `dsr` verdicts fail, OC8 |
+| B4a-i, the conveyor beyond the trace | every agent | established for DAgger and the observers, provisional for RL. The held-out C4 RL LSTMs add +0.024 and +0.015 | OC8, R2 |
+| the lag maps | a maze map at every lag; they persist at every size | carry no information: `lag_geometry` gives maps on pure noise in 10–11 of 11 blocks | OC16 |
+| A5, E1: item 29 | C1 and C2 gain the same, so the code serves memory of goal locations | uninformative. The C2 nets ignore the index: with its input weights set to their mean, known legs go 0.988→0.989, 0.994→0.994, 0.990→0.987 and 0.978→0.977 | OC13 |
+| B1, rank maps | each goal in its own plane, laid out like the maze | provisional. The twins lay out 'now', next+1 and next+2 as maps and decode next+2 as well. Learned: the separation of the planes and 'next' | OC2 |
+| B4b, single units | a slight lean to the unit basis | not established: the twins are more unit-aligned than every trained net, 49 of 49 | lag-code JSONs |
+| C1, the shift at a reward | a full transfer, 1.13 against 1.41 exact | about two-thirds: with the net's own map scales an exact transfer is about 1.75 | R2 |
+| C4, 'now' the only store of the goal | the collapse after a write excludes a copy | provisional: a planted agent with no copy outside 'now' collapses too | R3 |
+| D2, AB's prospective copy | the one the next leg uses | not established: at the lesion step both ABC planes hold A, decoded at 0.66–0.83 and 0.58–0.90 | R4 |
+| F4, goal progress | the nets count steps since the reward | provisional: the twins count elapsed steps as often, twin ≥ trained in 43 of 82 | OC14 |
+| F5, the size ablation | never costs more than loading-matched units | provisional: the control was the most plane-loaded units. Against matched sets the tuned units exceed the range in AB in 6 of 16 nets | R4 |
+
+**Code facts found, none fixed yet.**
+
+| finding | where | affects |
+|---|---|---|
+| rotation and start are drawn from identically seeded generators: 8 of 20 pairs occur | `rollout.py:77, 93, 99`; `maze_env.py:88, 103` | every recording's first lap and first leg |
+| corridor distances count reversals the agent cannot make | `maze_env.py:61-72` | goal progress's `remaining`, 3–9% of samples |
+| AB results use P = 3 | `egocentric_subspaces.py:86, 94`; `lag_code.py:56` | belt shift and lag counts for AB |
+| phase lags use the leg's future length | `features.py:67-79`, OC15 | the reading "task space over time" |
+
+**After it.**
+- Adam's questions about the 'now' vector led to the RSA, the next entry.
+- The review's Postscripts 1 and 2 hold the RSA's regrades and their corrections.
+- The handoff did not take these grades at the time. On 2026-10-22 evening, by Adam's choice, each affected
+  handoff statement kept its text and gained one sentence citing the grade.
+
 ## 2026-10-22 — RSA of goal-relative codes: 'now' without a plane, the other planes, and the goal before
 
 **Why.** Adam asked three questions on 2026-10-21 and 2026-10-22, after the Opus review:
@@ -3302,6 +3359,10 @@ only the verdicts moved.
 "J in the planes" is the share of the interaction inside the 8 rank-plane dimensions, against their complement. The
 planes are fitted on one half of the loops and read on the other; raw activity.
 
+**Corrected 2026-10-22 evening:** this column is a ratio per dimension, not a share. The distances are averaged per
+unit, over the 8 plane dimensions inside and over all N units outside. The share of J inside the planes is 0.56–0.74 in
+the 14 agents; the per-net values are in the docs-audit entry of this evening.
+
 **2. Every rank and origin, by arm.** n = 11 RL, 3 DAgger, 6 observers. The full tables are in the JSON files.
 
 | rank, origin | RL: s, verdicts | DAgger: s, verdicts | observers: s, verdicts |
@@ -3330,13 +3391,18 @@ Every non-none verdict in a trained net rests on a measurable goal code: its goa
 | 'next' plus place | none | none | −0.95, −0.92: sum |
 | path trace | 0.62, 0.70: none, failing the shape | none | none |
 
+**Corrected 2026-10-22 evening:** on C1 GRU s2's behaviour the path trace does not fail the shape. It passes the
+saturating form, 0.0056 against a floor of 0.0043, and keeps 0.88 of its J with the move fixed. Only the twin rejects
+it: J − twin −0.016 to −0.011. On C2 GRU s3's behaviour it fails the shape, 0.0044 against 0.0057.
+
 **Reading.**
 1. **'now' is a goal-relative code of the whole population,** with no plane and no place removed. In all 14 agents,
    11 RL and 3 DAgger:
    - s is 0.62–0.92 against floors of 0.15–0.27;
    - J is above the twin's, with the paired lower bound 0.011–0.206;
    - with the move fixed, J keeps 0.77–0.97 of itself in the agents' slip recordings;
-   - 95–98% of it lies in the rank planes.
+   - 95–98% of it lies in the rank planes. **Corrected 2026-10-22 evening:** 56–74% of it does; 95–98% is the ratio
+     per dimension.
 
    So the 'now' vector of `goal_vs_place` is neither an artefact of the plane fit nor of removing place.
 2. **Its form.**
@@ -3366,6 +3432,8 @@ Every non-none verdict in a trained net rests on a measurable goal code: its goa
    - DAgger and the observers show none.
    - The cross-fitted plane space holds 87–99% of it. In-plane s is 0.08–0.29 in 10 of 11 RL nets, against the twins'
      −0.14 to −0.01.
+   - **Corrected 2026-10-22 evening:** 87–99% is the ratio per dimension. The share of the component inside the planes
+     is 0.29–0.83 in 10 of the 11. It is undefined in the clean C2 GRU s3, whose J outside the planes is below 0.
 
    OC22, the neighbouring planes' node maps, does not explain it. The maps overlap positively in all 20 nets, by +0.08
    to +0.88, but the twins overlap as much or more, and the joint regression on distinct goals makes neighbouring
@@ -3379,6 +3447,9 @@ Every non-none verdict in a trained net rests on a measurable goal code: its goa
    - The floor is specific to the size ratio. Every planted code, planted at the default place-code size rather than
      the net's, reads "sum" at 'next' from the place, s −0.13 to −0.07. A net's own "sum" verdicts are judged against
      its own matched floor: the 3 DAgger ones, s −0.22 to −0.34, rest on goal codes whose intervals lie above 0.
+     **Corrected 2026-10-22 evening:** five of the seven planted codes read so. The path trace reads none there, its
+     goal code at 'next' nearly nothing, s 32.1 and 5.2. The 'next'-plus-place code reads sum at −0.95 and −0.92, as
+     built.
 
 **Not established.**
 - The mechanism of the leg-vector component.
@@ -3544,7 +3615,7 @@ observers. The twins' 'next' floor is 25–51°: their 'next' plane is barely es
 |---|---|
 | pages, final, 15:56–15:57 | `figures/rank_subspaces/2026-10-22_1556_compare_{rl,dagger}_mid_place_removed`, `2026-10-22_1557_compare_{stateful,window}_mid_place_removed` |
 | superseded pages, kept | 15:12–15:13 on the raw scale; 15:17–15:18 with a caption that blurred the plane's part and the whole code; 15:51–15:53 with clipped captions |
-| per recording | `figures/rank_subspaces/2026-10-22_14*_<stem>_mid_place_removed` and `2026-10-22_15*_<stem>_mid_place_removed`, the 12-panel summaries |
+| per recording | `figures/rank_subspaces/2026-10-22_14*_<stem>_mid_place_removed` and `2026-10-22_15*_<stem>_mid_place_removed`, the 12-panel summaries. **Corrected 2026-10-22 evening:** the place-removed summaries are `2026-10-22_1422`–`1426`, 23 recordings; the 15xx files are the place-kept ones |
 | results | `data/results/rank_subspaces_<stem>_mid_place_removed.{npz,json}`, 23 new |
 | the arms together, final | `figures/rank_subspaces/2026-10-22_1557_compare_arms_mid_place_removed`, drawn by `run_rank_subspaces --compare --by_arm` (`plotting.plot_rank_by_arm`, smoke test `test_page_by_arm_shows_each_arm`): each arm's GRU s2 as maps, then the four measures by rank for all 12 nets against their twins. Superseded: 15:27 and 15:52 |
 
@@ -3582,7 +3653,8 @@ observers. The twins' 'next' floor is 25–51°: their 'next' plane is barely es
 - **'now' and next+2.** These gain a place part, and the place code lays them out as maps in 12 of
   12 and 11 of 12. That is why the place-removed runs are the test for these two ranks.
 - **next+2 on raw activity** sits slightly above the twin, +0.03 to +0.12, against −0.04 to +0.08
-  with place removed. The difference is place's share.
+  with place removed. The difference is place's share. **Corrected 2026-10-22 evening:** −0.015 to +0.126. It
+  is below the twin in the RL leaky and window leaky nets.
 - **The twins' 'next'** passes the map test less often with place kept: 1 of 12, against 7 of 12.
 
 **Pages.**
@@ -3637,3 +3709,115 @@ stale lines fixed.
   - RSA evidence in two mechanism rows;
   - its open ends under "Not established";
   - the write-up in the footer.
+
+## 2026-10-22 (evening) — the docs against the code and the data; corrections
+
+**Why.** Adam asked whether the docs are up to date, to push the work, and to review the documentation against the
+code and the data. The plan is `~/.claude/plans/are-the-docs-in-shiny-noodle.md`.
+
+**Adam's decisions, widget, 2026-10-22.**
+- Where the handoff contradicts the Opus review, the statement keeps its text and gains a sentence citing the grade.
+  The review gets its own entry, 2026-10-21 evening, above.
+- The handoff is patched in place, not rewritten.
+- The `run_rsa` defect below is fixed with a test, and the v2 outputs stay as written.
+
+**Commits.**
+
+| commit | what |
+|---|---|
+| `0506aea` | the work of 2026-10-21 15:00 to 2026-10-22 16:25, as it stood: the RSA, the rank subspaces in every arm, `HYPERPARAMETERS.md`, the Opus review pair |
+| `0e89eef` | `run_rsa.py` reads the unscaled rows for `s_raw`; `test_summary_reads_each_space_from_its_own_rows`; three `--help` strings |
+| the next | the docs below |
+
+**How.** Three read-only audits checked every claim a doc makes that the code or the data can settle:
+- names, flags and defaults against the code and argparse;
+- tests against their assertions;
+- numbers against the saved results;
+- paths on disk;
+- the training args saved by all 311 finished runs.
+
+Every correction was recomputed before it was written. The edits were made by three agents, one per doc group, and
+read against the code afterwards.
+
+**Tests.**
+- Quick suite on `0e89eef`: 219 passed, 53 deselected, 0 failed, 9 min 53 s at 4 threads. The 2 warnings are
+  `now_vector.py:261`'s, as in the Opus review.
+- `tests/test_rsa.py`: 15 passed. The new test fails on the old line, 1.242 against 1.299.
+
+**What was out of date, by doc.**
+
+| doc | found | now |
+|---|---|---|
+| README | "Where things stand" as of 2026-10-13: C4 "running", the lag code and the twins "not yet shown"; 6 runners, `rsa/` and 6 docs missing; two examples collide with existing runs | as of 2026-10-22; layout, docs, figure folders and commands complete |
+| handoff | §0 git row "pushed up to 7f58eb1", the 10-19 to 10-21 work "uncommitted"; the running row on waves 10–11; no RSA, Opus review or `HYPERPARAMETERS.md` anywhere; §5 methods 01–10, 9 figure kinds, 286 runs, results page version 6; §7.9 the lag code "never run"; §9 dated 2026-10-15; §10 the twins "not built" | patched in place: §0 rows for goal progress, size, the RSA and the reviews; §5, §6, §7.9–7.13, §8.19, §9, §10, §11; flag sentences from the Opus review |
+| methods index, 08, 12 | the lag code and goal progress "built, not run" | used, with their runs |
+| methods 08 | no DSR criterion, `lag_geometry` or `run_lag_code`; AB's P = 3 not mentioned | sections for each, with the OC16 flag and the recount below |
+| methods 12 | the GLM's co-variables called capped one-hots; invariance "beyond shuffled labels" | linear elapsed and remaining plus the previous move, the capped one-hots being the nested models'; the split-half ceiling |
+| methods 13 | bootstrap 100 × 2; "17×" place over goal; condition counts that do not reproduce; the share in the planes | 200 × 4, the runs' defaults; 16.4–16.8 is the default planted code, the nets 0.56–3.78; counts recomputed; the share weighted by dimension |
+| methods 10, 11 | status dates; event commands at v2 | the objective runs of 10-13; event v3 and gating v3b |
+| `HYPERPARAMETERS.md` | backprop "64 in every run since wave 5"; wave 4 "tried"; "4e8 in every reported run"; observers "no slip"; window backprop 32; no `--init_from` | corrected from the saved args of all 311 runs |
+| `TRAINING_PROCEDURE.md` | supervised arms "not run"; "no curriculum"; C2's parameter counts labelled as C1's | updated; C1 19,968 / 19,968 / 59,904 / 79,872 |
+| `DYNAMICS_ANALYSIS_PLAN.md` | "a living plan" of 2026-10-13; "wave 2 has 10" replicates | a dated status block; seeds 2 and 3 |
+| RSA write-up | as below | corrected in place, with the corrections listed at its top |
+| Opus review | Postscript 1's shares | Postscript 2 |
+
+**Corrections to results in this log.** Each is also a sentence beside the number it corrects.
+
+| entry | as logged | measured | source |
+|---|---|---|---|
+| RSA, "J in the planes" and reading 1 | 0.95–0.98; "95–98% of it lies in the rank planes" | a ratio per dimension. The share is 0.56–0.74 | `rsa_*_v2.npz` rows of the planes and outside spaces |
+| RSA, reading 5 | "the plane space holds 87–99%" of the leg component | a ratio per dimension. The share is 0.29–0.83 in 10 of 11 RL nets, undefined in the clean C2 GRU s3 | same |
+| RSA, planted references | path trace "none, failing the shape" | on C1 GRU s2's behaviour it passes the saturating form, 0.0056 against 0.0043, and keeps 0.88 of J with the move fixed; only the twin rejects it | `rsa_rl_C1_gru_Lnew_s2_slip_v2planted.json` |
+| RSA, limits | every planted code reads sum at 'next', s −0.13 to −0.07 | five of seven; the trace reads none, s 32.1 and 5.2 | the two v2planted files |
+| rank arms, reading 3 | DAgger margin +0.37 to +0.78 | +0.37 to +0.79 | `rank_subspaces_*_mid_place_removed.npz` |
+| rank arms, reading 3 | 'next' 3.8–9.4 times its twin; 'now' and next+1 1.3–2.0 times | 3.7–9.2; 1.3–2.1 | `plotting.rank_size` over `activity_norm` |
+| rank arms, files | per-recording figures `2026-10-22_15*_<stem>_mid_place_removed` | `2026-10-22_1422` to `1426`; the 15xx files are place-kept | `figures/rank_subspaces/` |
+| place kept | next+2 on raw activity above the twin, +0.03 to +0.12 | −0.015 to +0.126; below the twin in the RL leaky and window leaky nets | `rank_subspaces_*_mid_place_kept.npz`, `logistic_raw_accuracy` |
+| the Opus review, as quoted in its entry | `lag_phase − ego` −0.001 to −0.236 in 55 fits | negative in all 80 full-maze and C4 ABC fits, −0.265 to −0.001; positive in every twin, +0.024 to +0.070. The AB fits, scored with P = 3, are left out | the 142 `lag_code_*_v1.json` |
+
+**Why the share was wrong.** `rsa.cv_distances` averages each distance per unit. The plane space has 8 dimensions; the
+outside space keeps all N units. So $J_p/(J_p+J_o)$ compares values per dimension, and the share inside the planes is
+$8J_p/(8J_p + N J_o)$, with N = 128, or 230 for the leaky net. 'now', origin the place, set S1:
+
+| net | logged, per dimension | share inside the planes | the twin's share |
+|---|---|---|---|
+| RL C1 GRU s2 | 0.973 | 0.696 | 0.643 |
+| RL C1 GRU s3 | 0.979 | 0.742 | 0.614 |
+| RL C2 GRU s2 | 0.976 | 0.718 | 0.426 |
+| RL C2 GRU s3 | 0.969 | 0.665 | 0.323 |
+| RL C1 LSTM s2 | 0.966 | 0.640 | 0.669 |
+| RL C1 LSTM s3 | 0.963 | 0.618 | 0.570 |
+| RL C2 LSTM s2 | 0.975 | 0.706 | 0.428 |
+| RL C2 LSTM s3 | 0.955 | 0.568 | 0.525 |
+| RL C1 leaky, 230 units | 0.977 | 0.596 | 0.523 |
+| RL C1 GRU s2, clean | 0.965 | 0.633 | 1.180 |
+| RL C2 GRU s3, clean | 0.953 | 0.557 | 0.833 |
+| DAgger C1 GRU s2 | 0.977 | 0.726 | 0.492 |
+| DAgger C1 GRU s3 | 0.975 | 0.711 | 0.377 |
+| DAgger C1 leaky | 0.957 | 0.585 | 0.375 |
+
+A twin share above 1 means the twin's J outside the planes is below 0. The outside share is above the twin's in 3 of
+14: the clean pair and C1 LSTM s2. So the RSA cannot exclude a weak goal-relative component outside the planes; s, a
+ratio within one space, is unaffected.
+
+**The `run_rsa` defect.**
+- **What it did.** `run_rsa.summarise` read `s_raw` from the z-scored rows. In every `rsa_*_v2.json`, both
+  `_v2planted` files and the 6 superseded v1 files, `s_raw` and `floor_s_raw` repeat the z values: 464 of 464
+  entries in the v2 and v2planted files, and 96 of 96 in the v1 files. Panel e of every per-net figure draws z twice.
+- **What it did not touch.** The verdicts and the summary figure never read `s_raw`.
+- **The true values.** They are in the npz rows: 'now' unscaled 0.77–1.02 in the RL nets, against 0.63–0.92
+  z-scored.
+- **The fix.** `0e89eef`. There is no unscaled floor.
+
+**Not changed.**
+- **The log's older entries** stay as written, apart from the dated correction sentences.
+- **Records.** `docs/HANDOFF.md`, the Fable review and the rubric.
+- **The results page "ABCD RNN results", version 7.** Its RSA section still says "95–98% of it lies in the rank
+  planes" and that the leg component lies in the planes. Not edited.
+- **Code.**
+  - The AB lag-code and belt-shift results use P = 3, `lag_code.py:56` and `egocentric_subspaces.py:86`.
+  - Rotation and start are coupled in the recordings.
+  - `maze['dist']` counts reversals.
+  - Two docstrings still describe the old nulls: `run_goal_progress.results_table`, and the `polar_maps` line of
+    `goal_progress`'s module docstring.
+  - The Opus review's point that the map p is two-sided, an effective level of 0.025, is not yet documented.

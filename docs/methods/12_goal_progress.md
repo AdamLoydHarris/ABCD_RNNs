@@ -1,7 +1,18 @@
 # 12. Goal-progress cells
 
-Status (2026-10-19): built and gated on planted cells; to be run on the recorded nets and their
-untrained twins (step 4 of the 2026-10-19 plan), then on the size and curriculum nets.
+Status (2026-10-22): used, each net against its untrained twin, through `run_goal_progress.py`.
+Results: [`../RNN_LOG.md`](../RNN_LOG.md), 2026-10-20 and 2026-10-21 14:30.
+
+| tag | nets | when |
+|---|---|---|
+| v1, v2 | 18 full-maze nets and 15 C4 nets by period; v2 lacks the 230-unit leaky net, whose task was killed | 2026-10-20 |
+| v3 | the same nets, and the clean recordings of RL C1 GRU s2 and RL C2 GRU s3 | 2026-10-20 |
+| v3 | the 16 size and curriculum nets, by period | 2026-10-20 and 2026-10-21 |
+| v3a, polar maps only | the 18 full-maze nets, the clean pair and the 15 C4 nets; the 512-unit DAgger pair | 2026-10-20; 2026-10-21 |
+
+Each version's change is described below where it applies: the invariance ceiling, the progress
+subspace and the effect bound in v2; the component chain, the elapsed cap of 16 and the polar stretch
+in v3; the polar alignment in v3a.
 
 ## In plain language
 
@@ -24,7 +35,8 @@ Five readouts, each with the untrained net as the baseline:
 1. **the thesis's test**, unit by unit: a map of mean activity over five progress bins and a map over
    places, built from the other loops, predict the held-out loop's activity together with the elapsed
    steps, the remaining steps and the previous move; a unit is tuned if the progress map's weight
-   beats what circular shifts of its own activity give, and if its map correlates across loops;
+   beats what permutations of the progress bins within each leg give, and if its map correlates
+   across loops;
 2. **nested models**: which units carry how far since the reward, which how far to go, which both,
    and which the fraction beyond both; and of the two fractions, the realised one (elapsed over the
    leg's length, known once the leg has ended) or the online one (elapsed over elapsed plus the
@@ -54,7 +66,17 @@ On the steps after the first full lap, in legs that finish (`lag_code.sample_mas
 | remaining $d$ | `maze['dist'][place, goal]` |
 | bin | $\lfloor \rho\, n_\text{bins} \rfloor$, capped at $n_\text{bins}-1$ |
 
-Co-variables, as one-hots: elapsed capped at 16, remaining capped at 8 (its maximum on either maze), the previous move. Agents wander on held-out loops with the slips: by sample the median leg is 6 steps and the 90th percentile 10 to 16, so a cap of 4 pooled 18 to 25% of the samples and one of 8 still 3 to 9%; 16 pools 0.1 to 2.4%. Until 2026-10-20 12:40 elapsed was capped at 4, which let the fraction bins gain from elapsed steps alone on the pooled samples; the v1 and v2 results used that cap.
+The GLM's co-variables, `covariates`: elapsed and remaining steps as two linear terms, the thesis's
+time and distance from the reward, and the previous move as a one-hot. As one-hots, elapsed and
+remaining together nearly fix the progress bin on a shortest-path leg, and the GLM called 0.03 of
+planted progress cells tuned; they are linear since 2026-10-19, log 2026-10-19 12:30.
+
+The nested models' co-variables, as one-hots: elapsed capped at 16; remaining capped at 8, its maximum
+on either maze; the previous move. Agents wander on held-out loops with the slips: by sample the
+median leg is 6 steps and the 90th percentile 10 to 16, so a cap of 4 pooled 18 to 25% of the samples
+and one of 8 still 3 to 9%; 16 pools 0.1 to 2.4%. Until 2026-10-20 12:40 the nested models capped
+elapsed at 4, which let the fraction bins gain from elapsed steps alone on the pooled samples; the v1
+and v2 nested models used that cap.
 
 ### The thesis's test (`progress_glm`)
 
@@ -63,7 +85,8 @@ $m_u(b)$ and at each place $\ell_u(p)$. On the held-out loop, for each unit,
 
 $h_u(t) = \beta_u\, m_u(b_t) + \gamma_u\, \ell_u(p_t) + \mathbf{c}_u^\top \mathbf{z}_t + c_0 + \varepsilon,$
 
-$\mathbf{z}_t$ the co-variables, by least squares; the test's statistic is $\beta_u$'s $t$ value, $\beta_u$ over its standard error,
+$\mathbf{z}_t$ the GLM's co-variables, elapsed and remaining steps as linear terms and the previous
+move as a one-hot, by least squares; the test's statistic is $\beta_u$'s $t$ value, $\beta_u$ over its standard error,
 averaged over folds: a near-flat map predictor, as under the null, gets a large unstable coefficient
 but a small $t$. The null: the progress bins permuted within each leg, the statistic recomputed, 100
 permutations; the 95th percentile is the threshold. On planted cells (2026-10-19, 20 permutations)
@@ -105,7 +128,11 @@ ceiling the data allow, each group's legs split at random into two halves and th
 correlated, averaged over groups, 100 splits. A map holds across groups when the cross-group $r$ is at
 least 0.9 of that ceiling. Shuffling the group labels is no null here: it makes every group's map the
 overall map and their agreement 1, so nothing beats it (the first version, 2026-10-20). Planted
-progress cells reach 0.98 of the ceiling across leg lengths and planted elapsed cells 0.31.
+progress cells reach 0.98 of the ceiling across leg lengths and planted elapsed cells 0.31. The
+2-step group adds nothing to the length test: its legs visit only bins 0 and 2, so it shares fewer
+than 3 bins with any other group and between its own halves, and enters neither the agreement nor
+the ceiling. The Opus review found this; the length test reads the 4-, 6- and 8+-step legs. The goal
+groups include 2-step legs.
 
 ### Population code (`population_code`)
 
@@ -126,6 +153,10 @@ loop, and pooling by it would average legs of different pairs, and different len
 Aligned, every episode of a loop puts the same pair in the same wedge, as the thesis aligns its sessions
 to reward a (until 2026-10-20 15:30 the maps pooled by the episode's goal index; the v3 polar figures and
 the `polar_*` keys of the v3 results are that version; the aligned maps are the `_polar_v3a` files).
+The unaligned v3 maps are those of the 18 full-maze nets, the clean pair and the 15 C4 nets. The 16
+size and curriculum nets ran v3 after the change, so their v3 maps are already aligned: on
+`rl_C4_gru_Lnew_s2_h64_bptt64` the v3 mean map equals an aligned recomputation, and on
+`rl_C4_gru_Lnew_s2_bptt64` it does not.
 In steps: state $k$ owns the wedge $[k, k + 1)\, 360^\circ / P$ (90° in ABCD, 120° in ABC, 180° in AB),
 and the step at elapsed $e$ of a leg of $L$ steps owns the 1° bins whose centres fall in
 $[e, e + 1)\, (360 / P) / L$ of that wedge: on a 4-step leg of ABCD each step owns 22 or 23 bins, on a
@@ -180,8 +211,9 @@ place code. On belief-oracle behaviour over 6 held-out loops × 10 episodes:
 - the polar maps of progress cells peak at the planted phase in every state;
 - on ABC/AB behaviour, a progress cell's polar peak phase agrees between the AB and the ABC period
   within 0.1 of a state, and the cross-task sheet has one row per task per unit;
-- a progress cell's map agrees across leg lengths and goal nodes beyond the shuffled labels, an
-  elapsed cell's does not;
+- a progress cell's map agrees across leg lengths and across goal nodes, median r above 0.8, and holds
+  across lengths at 0.9 of its split-half ceiling in more than 0.8 of the cells; an elapsed cell's
+  holds across lengths in fewer than 0.5, measured 0.91 against 0.21;
 - the population decoder reads the bin from progress cells and not from place cells.
 The thresholds and the measured values are in the tests' docstrings.
 
@@ -189,5 +221,26 @@ The thresholds and the measured values are in the tests' docstrings.
 
 `src/taskspace_rnns/analysis/goal_progress.py`; the runner `run_goal_progress.py` (one recording and
 its untrained twin, by period for C4; results `data/results/goal_progress_<stem>[_P<P>]_<tag>`,
-figures `figures/goal_progress/`); `plotting.plot_goal_progress`, `plot_progress_polar`;
-`synthetic.plant_progress`; `tests/test_goal_progress.py`.
+figures `figures/goal_progress/`); `plotting.plot_goal_progress`, `plot_progress_polar`,
+`plot_progress_polar_periods`; `synthetic.plant_progress`; `tests/test_goal_progress.py`.
+
+```
+python -m taskspace_rnns.run_goal_progress data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --tag v3
+python -m taskspace_rnns.run_goal_progress --table --tag v3
+python -m taskspace_rnns.run_goal_progress data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --polar-only --tag v3 --out_tag v3a
+```
+
+| argument | what it does |
+|---|---|
+| `rollout` | the recording, `data/rollouts/<run>_<policy>.npz` |
+| `--untrained` | the twin; default `<stem>_untrained.npz` beside the recording, if it exists |
+| `--run_dir` | `trained_models/<run id>`; default from the recording's name |
+| `--n_shift` | within-leg permutations of the progress bins for the GLM's null, default 100 |
+| `--n_shuffle` | random half-splits of each group's legs for the invariance ceiling, default 100 |
+| `--table` | print the table over every result of the tag instead |
+| `--polar-only` | recompute the polar maps and redraw the polar sheet for the units the tag's results show: `goal_progress_<stem>[_P<P>]_polar_<out_tag>.npz` |
+| `--periods-polar` | draw the same unit in each task of a mixed-period recording, from the tag's per-period results |
+| `--out_tag` | the tag of the `--polar-only` and `--periods-polar` outputs; default the results tag |
+| `--tag` | the results tag, default v1 |
+
+`--table`, `--polar-only` and `--periods-polar` exclude each other. Results are never overwritten.
