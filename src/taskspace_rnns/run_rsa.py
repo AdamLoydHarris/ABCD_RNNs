@@ -115,7 +115,7 @@ def summarise(rows, records, floor=None):
                     diff_s = rsa.interval(s_draws - tw['s']) if measurable else (np.nan, np.nan)
                     entry.update({'minus_twin_J_ci': [r3(v) for v in diff_J], 'minus_twin_s_ci': [r3(v) for v in diff_s],
                                   'twin_goal_moved_ci': [r3(v) for v in twin_goal], 'twin_goal_code_measurable': bool(measurable)})
-                others = [('raw', 'z', main_set, 'nodes'), ('planes', 'planes', main_set, 'nodes'),
+                others = [('raw', 'raw', main_set, 'nodes'), ('planes', 'planes', main_set, 'nodes'),
                           ('outside', 'outside', main_set, 'nodes'), ('corridors', 'z', main_set, 'corridors')]
                 others += [(other, 'z', other, 'nodes') for other in (('S1m', 'S2', 'S2h') if origin == 'place' else ('S2h',))]
                 for label, space, set_name, where in others:

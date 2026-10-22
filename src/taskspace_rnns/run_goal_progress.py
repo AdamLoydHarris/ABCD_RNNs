@@ -283,8 +283,8 @@ def parse_args(argv=None):
     parser.add_argument('--out_tag', default=None, help='tag of the outputs of --periods-polar and --polar-only (default: the results tag)')
     parser.add_argument('--untrained', default=None, help='the untrained twin (default: <stem>_untrained.npz if it exists)')
     parser.add_argument('--run_dir', default=None)
-    parser.add_argument('--n_shift', type=int, default=100, help='circular shifts for the GLM null')
-    parser.add_argument('--n_shuffle', type=int, default=100, help='label shuffles for the invariance null')
+    parser.add_argument('--n_shift', type=int, default=100, help='within-leg permutations of the progress bins for the GLM null')
+    parser.add_argument('--n_shuffle', type=int, default=100, help="random half-splits of each group's legs for the invariance ceiling")
     parser.add_argument('--tag', default='v1')
     return parser.parse_args(argv)
 

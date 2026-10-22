@@ -334,7 +334,7 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description='Train an RNN agent with A2C on a loop task')
     parser.add_argument('--condition', default='C1', help='C1-C4 or S5/S3/S2, see tasks.py')
     parser.add_argument('--cell', default='lstm', help='vanilla, leaky, gru or lstm')
-    parser.add_argument('--level', default='new', help="training loops: '5', '35' or 'new'")
+    parser.add_argument('--level', default='new', help="training loops: '5', '35', '100', '250' or 'new'")
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--total_steps', type=float, default=2e7, help='env steps summed over envs')
     # 32 x 32 gives one update per 1024 steps; 128 x 64 (8192) did not learn one goal in 1e6 steps

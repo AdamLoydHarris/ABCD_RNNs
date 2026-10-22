@@ -207,6 +207,22 @@ def test_matched_place_gain_reaches_its_target(behaviour):
         assert rsa.place_code_ratio(record, maze, gain) == pytest.approx(target, rel=0.01)
 
 
+def test_summary_reads_each_space_from_its_own_rows(behaviour):
+    """run_rsa.summarise: the unscaled entry is the unscaled space's s, not the z-scored one again. With unequal unit
+    scales the two differ: 1.299 against 1.242 for a planted vector (2026-10-22)"""
+    from taskspace_rnns.run_rsa import summarise
+    record, maze = behaviour
+    h = plant_rank_code(record, maze, to_goal=True)
+    scale = np.random.default_rng(4).uniform(0.2, 5.0, h.shape[-1])
+    records = {'trained': dict(record, h=(h * scale).astype(np.float32))}
+    rows = rsa.analyse(records, maze, ranks=(0,), sets=('S1',), wheres=('nodes',), n_splits=10, n_boot=0,
+                       plane_spaces=False, spaces=('z', 'raw'))
+    entry = summarise(rows, records)['trained']['now']['place']
+    raw = [r for r in rows if r['space'] == 'raw' and r['set'] == 'S1' and r['origin'] == 'place' and r['rank'] == 0]
+    assert entry['s_raw'] == pytest.approx(raw[0]['s'], abs=1e-4), (entry['s_raw'], raw[0]['s'])
+    assert abs(entry['s_raw'] - entry['s']) > 0.02, (entry['s_raw'], entry['s'])
+
+
 def test_summary_figure_draws_every_net():
     """plotting.plot_rsa_summary on three nets' summaries: one tick per net, in arm order, labelled from the stem"""
     from taskspace_rnns.plotting import plot_rsa_summary
