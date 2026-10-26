@@ -10,7 +10,8 @@ place code is not called progress, the variables and the polar stretch are right
 episodes of a loop are aligned by goal identity, the polar maps peak where the planted cells do, a
 progress cell's map holds across leg lengths and an elapsed cell's does not, the population decoder
 reads progress from a progress code and not from a place code, the elapsed cap covers the behaviour,
-and the runner scores a mixed-period record by period. Thresholds were set after measuring the planted
+the runner scores a mixed-period record by period, the example sheets show only the top tuned rows,
+or the untrained twin's own, and the units' peaks are read per state and grouped as on the results page. Thresholds were set after measuring the planted
 codes (2026-10-19 to 10-21; the measured values are in each test's docstring).
 """
 import json
@@ -142,6 +143,86 @@ def test_choose_shown_keeps_the_tuned_and_the_random_rows_apart():
     units, n_top = choose_shown(effect, np.ones(40, dtype=bool), n_show=12, seed=0)
     assert n_top == 12 and units[:12].tolist() == list(range(12)) and not set(units[12:]) & set(range(12))
     assert choose_shown(effect, np.zeros(40, dtype=bool))[1] == 0
+
+
+def test_example_sheets_show_the_top_tuned_rows_or_the_twins_own():
+    """--n_show N keeps the N tuned units of largest effect with no random rows, --twin draws the untrained
+    twin's own, and both are refused outside the stages that draw polar sheets; the sheet reads the twin's
+    keys, and its title names random rows only when it has them (2026-10-23)"""
+    import matplotlib.pyplot as plt
+    from taskspace_rnns import run_goal_progress
+    from taskspace_rnns.plotting import plot_progress_polar
+    effect = np.linspace(1, 0, 40)
+    tuned = np.zeros(40, dtype=bool)
+    tuned[[3, 7, 11, 20, 39]] = True
+    assert run_goal_progress.top_tuned(effect, tuned, 3).tolist() == [3, 7, 11]
+    assert run_goal_progress.top_tuned(effect, tuned).tolist() == [3, 7, 11, 20, 39]
+    args = run_goal_progress.parse_args(['x.npz', '--polar-only', '--twin', '--n_show', '4', '--tag', 'v3'])
+    assert args.polar_only and args.twin and args.n_show == 4
+    assert run_goal_progress.parse_args(['x.npz', '--periods-polar', '--n_show', '4']).n_show == 4
+    for bad in (['x.npz', '--twin'], ['x.npz', '--n_show', '4'], ['x.npz', '--periods-polar', '--twin']):
+        with pytest.raises(SystemExit):
+            run_goal_progress.parse_args(bad)
+    raw = np.random.default_rng(0).random((3, 360, 2))
+    twin = {'untrained_polar_units': np.array([5, 9]), 'untrained_polar_raw_shown': raw, 'untrained_polar_smooth_shown': raw,
+            'untrained_polar_loops': np.array(['P4_0', 'P4_1', 'P4_2']), 'untrained_polar_n_top': 2}
+    fig = plot_progress_polar(twin, 4, title='twin', net='untrained')
+    assert len(fig.axes) == 2 * 4 and fig._suptitle.get_text().endswith('the 2 tuned units of largest effect')
+    plt.close(fig)
+    trained = {k.replace('untrained', 'trained'): v for k, v in twin.items()}
+    trained['trained_polar_n_top'] = 1
+    fig = plot_progress_polar(trained, 4)
+    assert fig._suptitle.get_text().endswith('the 1 tuned units of largest effect, then 1 at random')
+    plt.close(fig)
+
+
+def test_state_peaks_and_the_page_groups():
+    """state_peaks finds a planted peak in every state of a map, as a fraction of the state, for 4 and 3
+    states; peak_group puts each recording in the results page's groups and leaves out the clean
+    recordings and the size and curriculum runs; --peaks is a stage of its own (2026-10-23)"""
+    from taskspace_rnns import run_goal_progress as R
+    m = np.zeros((360, 3))
+    for k in range(4):
+        m[k * 90 + 30, 0] = 1                                                  # unit 0 peaks at 30 of 90 bins in every state
+        m[k * 90 + 85, 1] = 1
+    m[200, 2] = 1                                                              # unit 2 peaks once, in state 2
+    peaks = R.state_peaks(m, np.array([0, 1, 2]), 4)
+    assert peaks.shape == (3, 4) and np.allclose(peaks[0], 30.5 / 90) and np.allclose(peaks[1], 85.5 / 90)
+    assert np.isclose(peaks[2, 2], 20.5 / 90)
+    abc = np.zeros((360, 1))
+    abc[[10, 130, 250], 0] = 1                                                 # ABC: 120 bins a state
+    assert np.allclose(R.state_peaks(abc, np.array([0]), 3), 10.5 / 120)
+    assert R.peak_group('rl_C1_gru_Lnew_s2', 'slip', None) == 'full-maze agents'
+    assert R.peak_group('rl_C1_leaky_Lnew_s2_h230_bptt64', 'slip', None) == 'full-maze agents'
+    assert R.peak_group('window_C1_gru_Lnew_s2', 'oracle', None) == 'full-maze observers'
+    assert R.peak_group('rl_C1_gru_Lnew_s2', 'clean', None) is None
+    assert R.peak_group('dagger_C4_lstm_L35_s2_bptt64', 'slip', 2) == 'AB periods'
+    assert R.peak_group('rl_C4_gru_Lnew_s2_bptt64', 'slip', 3) == 'ABC periods'
+    assert R.peak_group('rl_C4_gru_Lnew_s2_h64_bptt64', 'slip', 3) is None
+    assert R.peak_group('dagger_C4_gru_Lnew_s2_bptt64_initS3', 'slip', 2) is None
+    assert R.parse_args(['--peaks', '--tag', 'v3']).peaks
+    with pytest.raises(SystemExit):
+        R.parse_args(['--peaks', '--table'])
+
+
+def test_peak_figure_draws_every_group():
+    """plot_progress_peaks draws two rows of the four groups from records with and without a twin, and
+    leaves out a record outside the groups"""
+    import matplotlib.pyplot as plt
+    from taskspace_rnns.plotting import plot_progress_peaks, PEAK_GROUPS
+    rng = np.random.default_rng(0)
+
+    def net(n):
+        return {'n_units': 20, 'n_tuned': n, 'state_peaks': rng.random((n, 4)).round(3).tolist(),
+                'glm5_peaks': np.bincount(rng.integers(0, 5, n), minlength=5).tolist()}
+    records = [{'run': f'r{i}', 'policy': 'slip', 'period': None, 'group': g, 'trained': net(8), **({'untrained': net(6)} if i % 2 else {})}
+               for i, g in enumerate(PEAK_GROUPS * 2)]
+    records.append({'run': 'x', 'policy': 'clean', 'period': None, 'group': None, 'trained': net(3)})
+    fig = plot_progress_peaks(records)
+    assert len(fig.axes) == 2 * len(PEAK_GROUPS) and '4.4c' in fig._suptitle.get_text()
+    assert fig.axes[0].get_title(loc='left').startswith('full-maze agents: 2 nets')
+    assert fig.axes[1].get_title(loc='left').endswith('16 trained, 12 twin')
+    plt.close(fig)
 
 
 def test_runner_flags_are_one_stage_at_a_time():

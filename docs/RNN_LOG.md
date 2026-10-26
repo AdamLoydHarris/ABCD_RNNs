@@ -2773,7 +2773,9 @@ better single component; fractions beyond both: realised / online / elapsed × r
 
 The one component the nets carry is elapsed steps since the reward, in half to nine tenths of the units;
 remaining steps in a fifth at most, both in fewer, and a fraction beyond both in no unit of any full-maze net
-or ABC period. v2's "online fraction in 12–27% of RL units" was the elapsed cap at 4: with the cap at 16 those
+or ABC period. **Corrected 2026-10-23:** the table's ABC row holds 0.00–0.06; three RL ABC periods have
+0.01–0.06 of units gaining from the online fraction, each matched by the elapsed × remaining table at
+0.03–0.07, as in AB. v2's "online fraction in 12–27% of RL units" was the elapsed cap at 4: with the cap at 16 those
 gains are 0.00 in every full-maze net (and ABC's 0.23 in rl_C4_lstm_Lnew_s2 is 0.04). The AB periods keep gains,
 and the elapsed × remaining one-hot gains as much as the fractions: on a two-goal loop any function of the leg's
 length, the distance between the pair, is a nonlinear function of elapsed + remaining and is learnable across
@@ -3821,3 +3823,283 @@ ratio within one space, is unaffected.
   - Two docstrings still describe the old nulls: `run_goal_progress.results_table`, and the `polar_maps` line of
     `goal_progress`'s module docstring.
   - The Opus review's point that the map p is two-sided, an effective level of 0.025, is not yet documented.
+
+## 2026-10-23 — generalisation against the number of training loops
+
+**Why.** Adam asked for the number of training tasks against generalisation performance, for every model class and
+training regime, with several measures, and for the training steps to plateau with a hint of where the plateau lies.
+He asked to be grilled; four rounds of the widget settled the design. The plan is
+`~/.claude/plans/are-the-docs-in-shiny-noodle.md`.
+
+**Decided, Adam, widget, 2026-10-23.**
+
+| question | decision |
+|---|---|
+| x-axis | training loops per period, log axis, not the share of the loop space |
+| layout | one column per cell, colour per regime; agents' rows above, observers' rows below |
+| conditions | C1 only for ABCD; C4 by period. Out: C2, the pilot seeds, the S3 specialists, the curriculum |
+| variants | RL backprop 64 as open markers; hidden size in its own figure |
+| first trial | agents: raw closure, with matched search beside it; observers: a new first-return accuracy, stateful only, on held-out and training loops |
+| plateau | t90 with a still-rising flag (slope > 2 SE and > 0.02 per 1e8), for both measures; a companion curve figure as the hint; steps as trained |
+
+**Built.**
+- **`evaluate.plateau`.** t90, the gain and still rising, as defined in methods 04. `late_scores` gains
+  `split='train'`.
+- **`score_watching(first_return=True)`.** The accuracy at the step carrying the P-th reward. It is additive: the
+  logged entries are unchanged.
+- **`run_generalisation.py`.**
+  - `rescore` replays an observer's logged tests exactly: checkpoint k's weights, the evaluation stream saved in
+    checkpoint k−1, training loops then held-out.
+  - `net_rows` gives one row per net and period.
+  - `--table` and `--figure` draw the summary, the curves and the sizes.
+- **Gates, `tests/test_generalisation.py`, 9 passed.**
+  - Planted curves give their t90: a step at 5e7 gives 5.5e7, a logistic 6.5e7.
+  - Flat at chance never learns, a late ramp is rising, a ceiling with test noise is not.
+  - A planted watcher scores 1.0 or 0.0 at the first return through the real scorer.
+  - The tiny observers' tests replay exactly, and do not without the saved stream.
+- **The tiny-run fixture** moved from `test_plotting.py` to `conftest.py`, shared.
+
+**Run.**
+- **Re-scoring.** The 30 stateful observers, C1 at 35–605 loops and C4 at 112, re-scored at their 21 tests from 3e8,
+  on both splits. **1,260 of 1,260 scores reproduce the history rows exactly**, so the first return is read on the
+  logged episodes. Three processes on job 3772678 took 10:22–10:28, about 30 s per net.
+- **First-return counts.** n per net and period, summed over the 21 tests: 5,376 for ABCD, 256 per test, every
+  episode closing lap 1; 2,607 or more per C4 period.
+- **Figures.** `figures/generalisation/2026-10-23_1126_{summary,curves,sizes}_v1`. The 11:23 versions had
+  overlapping labels and are superseded.
+- **Results.** `data/results/generalisation_v1.json`; the 11:26 copy beside it is the same rows.
+
+**Read.** Held-out late means, the range over seeds 2 and 3; 128 units. Observers' rows are next-reward accuracy after
+lap 1.
+
+| regime, cell | ABCD 5 | 35 | 100 | 250 | 605 | AB 22 | ABC 35 | ABC 90 |
+|---|---|---|---|---|---|---|---|---|
+| RL, vanilla | 0.43–0.45 | 0.44–0.46 | 0.45–0.47 | 0.47–0.48 | 0.46–0.47 | | | |
+| RL, leaky | 0.44–0.47 | 0.44–0.48 | 0.48–0.49 | 0.54–0.60 | 0.51–0.53 | 0.49–0.70 | | 0.72–0.82 |
+| RL, GRU | 0.50 | 0.44–0.46 | 0.59–0.66 | 0.68–0.89 | 0.98–0.99 | 0.81–0.84 | | 0.95–0.96 |
+| RL, LSTM | 0.46–0.48 | 0.49–0.51 | 0.58–0.66 | 0.95–0.96 | 0.82–0.99 | 0.81–0.87 | | 0.94–0.96 |
+| DAgger, leaky | | 0.60–0.62 | 0.93–0.95 | 0.99–1.00 | 1.00 | 0.87–0.89 | 0.81–0.83 | 0.95–0.96 |
+| DAgger, GRU | | 0.70–0.73 | 0.97–0.98 | 1.00 | 1.00 | 0.93–0.95 | 0.82 | 0.94–0.96 |
+| DAgger, LSTM | | 0.70–0.71 | 0.96–0.97 | 1.00 | 1.00 | 0.95 | 0.83–0.84 | 0.96 |
+| stateful, GRU | | 0.26–0.28 | 0.71–0.72 | 0.97–0.98 | 1.00 | 0.66–0.84 | | 0.96 |
+| window, GRU | | 0.27–0.28 | 0.76–0.78 | 0.96 | 0.99 | 0.89–0.90 | | 0.99 |
+
+The first return: agents' closure on a shortest path, with matched search 0.35–0.41 in ABCD and 0.28–0.41 in ABC/AB,
+over every agent at 128 units; the stateful observer's accuracy at the first return.
+
+| regime, cell | ABCD 35 | 100 | 250 | 605 | AB 22 | ABC 90 |
+|---|---|---|---|---|---|---|
+| RL, GRU, backprop 32; 64 | 0.38–0.40 | 0.43–0.52; 0.47–0.49 | 0.51–0.69 | 0.86; 0.92–0.94 | 0.49–0.60 | 0.70–0.84 |
+| RL, LSTM, backprop 32; 64 | 0.37–0.40 | 0.46–0.52; 0.50–0.58 | 0.78–0.81 | 0.53–0.83; 0.90–0.95 | 0.51–0.77 | 0.77–0.87 |
+| DAgger, GRU | 0.67–0.71 | 0.94–0.95 | 0.98 | 0.99 | 0.98–0.99 | 0.92–0.93 |
+| stateful, leaky | 0.26–0.27 | 0.54–0.59 | 0.91–0.93 | 0.99 | 0.01–0.03 | 0.95–0.96 |
+| stateful, GRU | 0.25–0.26 | 0.56–0.60 | 0.94–0.95 | 1.00 | 0.00 | 0.97–0.98 |
+| stateful, LSTM | 0.25–0.27 | 0.68–0.70 | 0.96–0.97 | 1.00 | 0.00 | 0.99–1.00 |
+
+Steps to t90 of known legs or accuracy, M steps; "r" marks a net still rising.
+
+| regime, cell | ABCD 35 | 100 | 250 | 605 | AB 22 | ABC 90 |
+|---|---|---|---|---|---|---|
+| RL, GRU, backprop 32; 64 | 2–5 | 20–120; 60–65 | 175, r | 160–185; 65–75 | 35–60 | 35–55 |
+| RL, LSTM, backprop 32; 64 | 5–30 | 95–105; 50–105 | 175, r | 215, r; 100–105 | 75–90 | 55–65 |
+| DAgger, GRU | 15–20 | 25 | 25 | 25–30 | 10–15 | 15 |
+| DAgger, LSTM | 15 | 20 | 20–25 | 20–25 | 10–15 | 15 |
+| stateful, GRU | 5, r | 20–35 | 10 | 15 | 5–10 | 10 |
+| window, GRU | 2–5 | 15–20 | 20 | 20 | 15, r | 20–25 |
+
+**Readings.**
+1. **The regime sets the loop threshold.**
+   - DAgger generalises from 100 loops: known legs 0.93–0.98, first return 0.77–0.95.
+   - The observers need 250: accuracy 0.93–0.99, first return 0.91–0.97.
+   - RL's GRU and LSTM need 250 to 605: known legs 0.68–0.96 at 250 and 0.82–0.99 at 605.
+   - Vanilla and leaky RL nets stay at 0.43–0.60 at every count. Backprop 64 lifts leaky to 0.58–0.67 at 605.
+2. **Memorisation shows on the training loops.**
+   - RL at 5 loops takes known legs on a shortest path 0.82–0.96 of the time on its own loops and 0.43–0.50 on
+     held-out ones. The gap closes by 605.
+   - DAgger's known legs and the observers' accuracy are at 0.98–1.00 on their training loops at every count;
+     DAgger's first return there is 0.81–0.99. What their held-out curves measure is generalisation alone.
+3. **The stateful observer's first return lags its pooled accuracy.** At 100 loops it is 0.54–0.70 against
+   0.71–0.82: inferring the loop once is harder than recalling it on later laps. At 250 the two come close, 0.91–0.97
+   against 0.97–0.99.
+4. **ABC/AB.**
+   - AB, with 22 loops, is high in every gated agent: known legs 0.81–0.95.
+   - The stateful observer's AB first return is 0.00–0.03, the guess at the second reward: it almost never
+     predicts A there. ABC's first return is 0.95–1.00.
+5. **Steps to plateau.**
+   - On known legs DAgger's GRU and LSTM level off in 10–30M steps, its leaky nets in 60–85M from 100 loops. Their
+     first return levels off later: 45–85M in ABCD's GRUs and LSTMs, 2 of 16 still rising.
+   - The GRU and LSTM observers level off in 10–35M on ABCD from 100 loops.
+   - RL's gated nets need 160–215M at 605 loops with backprop 32, one LSTM still rising, and 65–105M with 64.
+   - RL's first return is still rising at 4e8 in all four backprop-32 GRU and LSTM nets at 605 loops, so RL's
+     inference had not levelled off by the budget.
+   - RL's vanilla nets, which never generalise, level off at 2–15M: near 0.45 on known legs, above their search legs'
+     0.36–0.41, and within −0.03 to +0.01 of their matched search on the first return. RL's leaky nets with backprop
+     32 creep up at 250 and 605 loops: t90 60–70M, one of each pair still rising.
+6. **Backprop 64** halves RL's t90 at 605 loops and raises the first return, GRU 0.86 to 0.92–0.94. It leaves the
+   100-loop failure where it was, known legs 0.64–0.77.
+
+**Open.** The window observer's first return cannot be read with her 25-step window. The plateau of the observers'
+first return was not measured: only the 21 late tests were re-scored.
+
+### 2026-10-23 11:45: ABCD learning curves, one line per number of training loops
+
+Adam asked for an ABCD-only version with one line per number of training loops per net, x = training steps; widget:
+- the mean of the 2 seeds per line, the band between them;
+- one viridis ramp for the loop count, the same in every panel;
+- first-return rows for the agents, with matched search dotted;
+- each line's training-loop curve dashed;
+- RL with backprop 32 only.
+
+Figure: `figures/generalisation/2026-10-23_1144_abcd_v1`, drawn by `plotting.plot_generalisation_by_loops`
+(`run_generalisation --figure --figures abcd`). The rows now also keep each net's training-loop curve and matched
+search, in `data/results/generalisation_v1_2026-10-23_1144.json`.
+
+**What it shows, beyond the late means above.**
+- **The observers and DAgger at 35 loops level off early on held-out loops,** about 0.3 and 0.6–0.7, while their
+  training-loop curves reach 1.0: they memorise.
+- **The observers at 100 loops keep climbing slowly** to 0.7–0.8 by 4e8.
+- **RL's GRU and LSTM at 605 loops hold near 0.5 on known legs for their first 50 to 150M steps before they rise,**
+  and their first return is still climbing at 4e8.
+- **RL at 5 loops** takes known legs on a shortest path about 0.9 of the time on its training loops by 4e8, and stays
+  at 0.5 on held-out loops.
+
+### 2026-10-23 12:00: results page, version 8, and the readings above recounted
+
+**Page.** Adam asked for these figures on "ABCD RNN results", https://claude.ai/artifact/6Lyw4m2XXEy3wN1CXajfTh, now
+version 8. A new section, "Generalisation against the number of training loops", follows "Who generalises":
+- the method: the observers' first return, its exact replay, why not the window arm, AB's guess, t90 and still rising;
+- the ABCD learning curves, `2026-10-23_1144_abcd_v1`, then `2026-10-23_1126_{summary,curves,sizes}_v1`;
+- a table of late means against training loops, and a table of steps to t90 by group.
+
+**Stale lines fixed on the page:**
+- the RSA's "95–98% of it lies in the rank planes", now 56–74% in the 8 plane dimensions, 20–46 times the rest per
+  dimension;
+- the leg component's "lies in the planes", now open; the page says both rested on the ratio per dimension;
+- the footer's commit, now `627670b`;
+- "Not on this page yet" no longer lists the size nets' generalisation.
+
+**Readings recounted** from `data/results/generalisation_v1_2026-10-23_1144.json` before publishing, and corrected in
+place above:
+- matched search in ABCD is 0.35–0.41 over every agent at 128 units, not 0.36–0.41; ABC/AB 0.28–0.41;
+- 0.98–1.00 on the training loops holds for DAgger's known legs; its first return there is 0.81–0.99;
+- the plateau at 2–15M "at their search level" holds for RL's vanilla nets only, and their known legs sit above their
+  search legs. RL's leaky nets at 250 and 605 loops take 60–70M, one of each pair still rising;
+- DAgger's first return levels off at 45–85M, after its known legs;
+- one RL LSTM at 605 loops with backprop 32 is still rising on known legs;
+- RL's GRU and LSTM at 605 loops hold near 0.5 on known legs for 50 to 150M steps; "about 100M at the search level"
+  was loose.
+
+The audit of 2026-10-22 put 0.29–0.83 of the leg component in the planes, weighted by dimension. No committed doc has
+that number, so the page does not give it.
+
+### 2026-10-23 12:35: goal-progress cells on the results page, version 9, beside the twins' own
+
+Adam asked whether goal progress was on the page, and for some goal-progress cells on it. It was in the page's
+"Not on this page yet" list. By his standard of 2026-10-21, a claim read off activity is shown against the untrained
+twin, and the battery had never drawn a twin's polar maps.
+
+**Built.**
+- `run_goal_progress --polar-only --n_show N`: only the N tuned units of largest effect, no random rows.
+- `--twin`: the untrained twin's own N tuned units of largest effect by the tag's untrained GLM, its maps computed
+  from its own recording in the same way.
+- `--periods-polar --n_show N`: the cross-task sheet with no random rows.
+- `run_goal_progress.top_tuned`, now used by `choose_shown` and `periods_polar`; the default sheets keep their units.
+- `plot_progress_polar(net=)` reads the twin's keys; its title names random rows only when there are some.
+- Layout of both polar sheets: the title keeps an inch on a short sheet, and wider left margins stop the row labels
+  being cut, as they were in the saved sheets. The 24- and 36-row sheets keep their top margin.
+- `test_example_sheets_show_the_top_tuned_rows_or_the_twins_own`: `tests/test_goal_progress.py`, 15 passed.
+- Methods 12: a subsection on the example sheets, a synthetic-checks line, two commands and two arguments.
+
+**Run** on enc1-node1, all ten in 28 s:
+- RL, DAgger, stateful and window C1 GRU s2, trained and twin: `--polar-only --tag v3 --n_show 4`, with `--twin`;
+- the two best ABC/AB nets: `--periods-polar --tag v3 --n_show 4`.
+The `top4` figures of 12:23 overlapped the title and cut the labels; they were redrawn after the layout fix as
+`top4v2` at 12:26. Outputs: `data/results/goal_progress_<stem>[_untrained]_polar_top4v2.npz`,
+`goal_progress_<net>_slip_periods_top4v2.json` and `figures/goal_progress/2026-10-23_1226_*_top4v2_polar`.
+
+**The units drawn**, the 4 tuned units of largest effect. Phase: the peak of the mean map folded over the states.
+
+| net | trained: ranges; r across loops; effects, s.d.; phases | twin: the same |
+|---|---|---|
+| RL C1 GRU s2 | 1.00–1.42; 0.96–0.99; 1.56–1.86; 0.01, 0.67, 0.94, 0.92 | 0.12–0.15; 0.80–0.87; 0.92–0.99; 0.72, 0.02, 0.75, 0.76 |
+| DAgger C1 GRU s2 | 1.44–1.52; 0.94–0.98; 1.31–1.60; 0.98, 0.77, 0.69, 0.03 | 0.12–0.14; 0.80–0.89; 0.99–1.12; 0.72, 0.89, 0.67, 0.03 |
+| stateful C1 GRU s2 | 1.02–1.83; 0.91–0.98; 1.19–1.30; 0.01, 0.68, 0.01, 0.96 | 0.11–0.12; 0.92–0.96; 1.30–1.57; 0.96, 0.95, 0.83, 0.69 |
+| window C1 GRU s2 | 1.21–1.69; 0.95–0.99; 1.21–1.48; 0.01, 0.01, 0.01, 0.96 | the stateful twin's sheet, unit for unit |
+
+- Cross-task, the top 4: RL C4 LSTM s3, units 80, 119, 45 and 112, at 0.14, 0.85, 0.16 and 0.83 in ABC and 0.13,
+  0.87, 0.12 and 0.76 in AB; DAgger C4 LSTM s3, units 114, 24, 81 and 20, at 0.80, 0.12, 0.12 and 0.16 and 0.87,
+  0.09, 0.10 and 0.12. All 8 keep their phase within 0.1 of a state.
+- The RL and DAgger twins of seed 2 both rank units 2, 36 and 120 among their top 4, at the same phases. Whether the
+  two arms start from the same weights was not checked.
+
+**Recounted from the v3 results, trained against twin**, for the page:
+
+| group | nets | tuned, trained; twin | twin as often or more | tuned units peaking in the middle fifth, trained; twin | elapsed, trained; twin | remaining, trained; twin | a fraction beyond both | elapsed × remaining |
+|---|---|---|---|---|---|---|---|---|
+| full maze, agents | 12 | 0.42–0.84; 0.58–0.82 | 10 of 12 | 21 of 947; 57 of 1,150 | 0.56–0.88; 0.48–0.72 | 0.04–0.22; 0.00 | 0.00 | 0.00–0.06 |
+| full maze, observers | 6 | 0.51–0.76; 0.81–0.89 | 6 of 6 | 13 of 457; 28 of 650 | 0.47–0.75; 0.70–0.81 | 0.01–0.09; 0.00 | 0.00 | 0.00 |
+| ABC periods | 15 | 0.45–0.73; 0.66–0.84 | 15 of 15 | 42 of 1,215; 90 of 1,456 | 0.42–0.86; 0.66–0.78 | 0.00–0.12; 0.00 | 0.00–0.06 | 0.00–0.07 |
+| AB periods | 15 | 0.32–0.59; 0.38–0.61 | 4 of 15 | 44 of 959; 76 of 896 | 0.43–0.71; 0.61–0.68 | 0.07–0.21; 0.00–0.09 | 0.02–0.28 | 0.09–0.26 |
+
+The Opus review's count for elapsed steps reproduces: the twin carries them as often or more in 43 of 82 results.
+
+**Correction.** The 15:00 entry of 2026-10-20 and the handoff's §0 and §8.16 said no ABC period gains from a
+fraction beyond both counts; the entry's own table holds 0.00–0.06. Three RL ABC periods: rl_C4_lstm_Lnew_s3, 0.02
+realised and 0.06 online, elapsed × remaining 0.07; rl_C4_lstm_Lnew_s2, 0.01 and 0.04, 0.04; rl_C4_gru_Lnew_s3, 0.00
+and 0.01, 0.03. Corrected in all three places.
+
+**Page.** Version 9, https://claude.ai/artifact/6Lyw4m2XXEy3wN1CXajfTh. The section "Goal-progress cells, against the
+untrained twin" follows "'now' without a plane":
+- the method;
+- three ABCD pairs of trained and twin sheets: RL, DAgger, and the window observer with the observers' twin;
+- the trained-against-twin table;
+- the two cross-task sheets and their table;
+- six readings.
+Also a summary-table row, "ABC none; AB open", a "Not established" item on AB's fraction gains, and "goal-progress
+cells" taken off "Not on this page yet". Version 10, 12:37, labels the trained-against-twin table's last two
+columns, which hold trained values only.
+
+### 2026-10-23 13:00: where the tuned units peak, against the twins and the thesis's fig. 4.4c
+
+Adam asked whether the distribution of goal-progress peaks was on the page. It was not: only the mid-leg count of
+the test's 5 bins. The reference is the thesis's fig. 4.4c: the significant goal-progress peaks of 873 mFC neurons,
+pooled over neurons, tasks and states, fill every bin, "though they are not uniformly distributed, with there being a
+bump in the histogram at around the 60° bin (mid-late goal-progress)" of a 90° state, about 0.67 of the leg.
+
+**Built.**
+- `run_goal_progress --peaks --tag v3`: `peak_distribution` recomputes the polar maps of every held-out recording with
+  v3 results and of its twin, period by period. For each tuned unit it takes the peak in each state of the smoothed
+  mean map, as a fraction of the state (`state_peaks`), and the test's own 5-bin peak counts. The record
+  `data/results/goal_progress_peaks_v3.json` is computed once; the figure is redrawn from it.
+- `peak_group` puts each recording in the results page's groups. `plotting.plot_progress_peaks` draws the polar peaks
+  above the 5-bin peaks, trained against twin.
+- Tests `test_state_peaks_and_the_page_groups` and `test_peak_figure_draws_every_group`;
+  `tests/test_goal_progress.py`, 17 passed in 5 min 4 s.
+- Methods 12: a subsection, a synthetic-checks line, a command and an argument.
+
+**Run:** all 82 v3 results, 51 recordings and their twins, about 8 min on enc1-node1. Figure
+`figures/goal_progress/2026-10-23_1300_peaks_v3`.
+
+**Read**, the page's groups, shares of the per-state polar peaks, trained; twin:
+
+| group | tuned units | first fifth, 0–0.2 | mid-leg, 0.4–0.6 | late, 0.65–0.85 | last twentieth, 0.95–1 |
+|---|---|---|---|---|---|
+| full-maze agents, 12 nets | 947; 1,150 | 0.40; 0.46 | 3.5%; 1.8% | 0.28; 0.30 | 0.13; 0.16 |
+| full-maze observers, 6 | 457; 650 | 0.44; 0.43 | 2.3%; 2.4% | 0.31; 0.35 | 0.10; 0.12 |
+| ABC periods, 15 | 1,215; 1,456 | 0.40; 0.44 | 4.5%; 3.0% | 0.22; 0.21 | 0.16; 0.17 |
+| AB periods, 15 | 959; 896 | 0.38; 0.44 | 6.6%; 4.5% | 0.13; 0.12 | 0.14; 0.16 |
+
+- The distribution is bimodal in every group, trained and twin alike. One pile is just after the reward, highest at
+  0.10–0.15, where the reward step's share of a 3- to 6-step leg is centred once smoothed. The other is late, at
+  0.65–0.85, plus the end. The middle is hollow, against the mice's peaks in every bin.
+- The test's 5 bins, pooled over each group's tuned units: the first bin 0.43–0.49 trained and 0.51–0.52 twin; the
+  last 0.26–0.32 and 0.19–0.24; the middle 2.2–4.6% and 4.3–8.5%.
+- So the two measures disagree on whether the trained nets or the twins have fewer mid-leg peaks; both are far below
+  a uniform 20%. By the test's bins, training moves peaks from the first bin to the last.
+
+**Page.** Version 11, 13:01: the figure after the trained-against-twin table. The intro now says the units peak "just
+after the reward or late in the leg, rarely mid-leg", not "never mid-leg": 2–7% of the peaks are mid-leg. It also
+says the twins pass the test as often "outside AB". The "phase" reading gives both measures and fig. 4.4c in place
+of "the mice's cells tile every phase". The table's mid-leg column is labelled as the test's 5 bins. The page is now
+shared with specific people, who see each version as it is published.
+

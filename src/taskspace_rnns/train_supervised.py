@@ -242,13 +242,23 @@ def train_dagger(agent, optimiser, env, goals, periods, args, goal_input_size, w
 
 
 # ── held-out scores ───────────────────────────────────────────────────────────
+def first_return_steps(prev_reward, periods):
+    """(T, n) bool: the step whose input carries an episode's P-th reward, where the next reward is back
+    at A for the first time: the observers' one-shot inference of the loop (user, 2026-10-23)"""
+    return (prev_reward > 0) & (np.cumsum(prev_reward, axis=0) == periods[None, :])
+
+
 @torch.no_grad()
-def score_watching(agent, env, task_set, split, args, goal_input_size):
+def score_watching(agent, env, task_set, split, args, goal_input_size, first_return=False):
     """
     Accuracy on held-out loops at the moment memory is needed, after the first lap:
     passive arms at the step right after a reward (where is the next reward?), teacher at the
     first node after a reward (is the chosen action on a shortest path?).
+    first_return: also the passive arms' accuracy at the first return alone (first_return_steps),
+    as first_return_accuracy and first_return_n, pooled and by period. The other entries are unchanged.
     """
+    if first_return and args.objective == 'teacher':
+        raise ValueError('the first return is scored for the passive observers only')
     agent.eval()
     maze = env.maze
     goals, periods = sample_tasks(task_set, split, env.n_envs, maze, env.rng)
@@ -286,12 +296,20 @@ def score_watching(agent, env, task_set, split, args, goal_input_size):
         correct = logits.argmax(-1).numpy() == ep['next_goal']
     acc = float(correct[when].mean()) if when.any() else np.nan
     score = {'accuracy': acc, 'n': int(when.sum()), 'gate': bool(acc >= GATE_ACCURACY)}
+    first = first_return_steps(ep['prev_reward'], periods) & when if first_return else None
+    if first_return:
+        score.update(first_return_accuracy=float(correct[first].mean()) if first.any() else np.nan,
+                     first_return_n=int(first.sum()))
     if len(CONDITIONS[args.condition]['periods']) > 1:            # mixed periods (C3, C4): each one too
         score['by_period'] = {}
         for P in CONDITIONS[args.condition]['periods']:
             sel = when & (periods == P)[None, :]
             score['by_period'][str(P)] = {'accuracy': float(correct[sel].mean()) if sel.any() else np.nan,
                                           'n': int(sel.sum())}
+            if first_return:
+                sel = first & (periods == P)[None, :]
+                score['by_period'][str(P)].update(first_return_accuracy=float(correct[sel].mean()) if sel.any() else np.nan,
+                                                  first_return_n=int(sel.sum()))
     return score
 
 

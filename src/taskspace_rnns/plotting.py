@@ -22,18 +22,26 @@ Arial 8 pt, no top/right spines, named palettes, saved without auto-cropping.
     plot_lag_code, plot_goal_progress, plot_progress_polar, plot_progress_polar_periods, plot_size_trends
                            the lag code, the goal-progress battery, the polar sheets and the size trends
                            (run_lag_code, run_goal_progress, run_size_trends; 2026-10-19 to 10-21)
+    plot_progress_peaks    where the tuned units peak, trained against the untrained twin, per group
+                           (run_goal_progress --peaks; the thesis's fig. 4.4c; 2026-10-23)
     plot_rank_maps_by_window  the rank maps of one rollout by third of the leg: place kept, its place
                            part, and the rest (place removed)
     plot_rank_maps_by_net  the rank maps of several nets, each beside its untrained twin, for one
                            leg window and place handling (run_rank_subspaces.py --compare)
     plot_rank_by_arm       the trained net types on one page: each arm's first net's rank maps, and
                            every net against its twin by rank (run_rank_subspaces.py --compare --by_arm)
+    plot_generalisation, plot_generalisation_curves, plot_generalisation_sizes
+                           generalisation against the number of training loops, by cell and regime:
+                           late means, the first return and the steps to t90; every net's curve with
+                           its t90; the same against hidden size (run_generalisation.py, 2026-10-23)
+    plot_generalisation_by_loops  ABCD's held-out learning curves, one per number of training loops,
+                           the mean of the seeds with the band between them (run_generalisation.py)
 
 Example (writes figures/training_curves/<date>_<name>.png and .pdf):
     python plotting.py 'trained_models/rl_C1_*' --name C1_by_level
 """
 # %%
-import argparse, glob, json, os
+import argparse, glob, json, os, warnings
 from pathlib import Path
 import numpy as np
 import matplotlib
@@ -2771,21 +2779,23 @@ def polar_panel(ax, raw, smooth, period, top):
     ax.set_ylim(0, top * 1.05)
 
 
-def plot_progress_polar(res, period, title='', n_loops=8):
+def plot_progress_polar(res, period, title='', n_loops=8, net='trained'):
     """
     The thesis's polar plots (fig. 4.2) for the units run_goal_progress kept: the 12 most tuned, then
-    12 at random; one row per unit, one polar panel per held-out loop (the first n_loops) and the mean
+    12 at random (with --polar-only --n_show, only the most tuned; net 'untrained', the twin's own from
+    --twin); one row per unit, one polar panel per held-out loop (the first n_loops) and the mean
     over loops, raw thin and smoothed thick; the angle runs through the loop's states, 360/P degrees
     each, spokes at the rewards. Returns the figure.
     """
     setup_style()
-    units, raw, smooth = res['trained_polar_units'], res['trained_polar_raw_shown'], res['trained_polar_smooth_shown']
-    loops = res['trained_polar_loops'][:n_loops]
+    units, raw, smooth = res[f'{net}_polar_units'], res[f'{net}_polar_raw_shown'], res[f'{net}_polar_smooth_shown']
+    loops = res[f'{net}_polar_loops'][:n_loops]
     n_units, n_cols = len(units), len(loops) + 1
-    n_top = int(res.get('trained_polar_n_top', N_SHOW_PROGRESS))             # the tuned rows; the rest random
-    fig, axes = plt.subplots(n_units, n_cols, figsize=(0.95 * n_cols + 1.2, 0.95 * n_units + 1.0),
+    n_top = int(res.get(f'{net}_polar_n_top', N_SHOW_PROGRESS))             # the tuned rows; the rest random
+    height = 0.95 * n_units + 1.0
+    fig, axes = plt.subplots(n_units, n_cols, figsize=(0.95 * n_cols + 1.2, height),
                              subplot_kw={'projection': 'polar'}, squeeze=False)
-    fig.subplots_adjust(left=0.06, right=0.94, bottom=0.02, top=0.9, wspace=0.3, hspace=0.5)
+    fig.subplots_adjust(left=0.09, right=0.94, bottom=0.02, top=min(0.9, 1 - 1.0 / height), wspace=0.3, hspace=0.5)   # the title keeps an inch on a short sheet
     for i in range(n_units):
         rows = list(raw[:len(loops), :, i]) + [np.nanmean(raw[:, :, i], axis=0)]
         smooths = list(smooth[:len(loops), :, i]) + [np.nanmean(smooth[:, :, i], axis=0)]
@@ -2804,7 +2814,8 @@ def plot_progress_polar(res, period, title='', n_loops=8):
                  f'the episodes of a loop aligned by goal identity (smallest place first);\n'
                  f'one panel per held-out loop and the mean over loops; spokes at the rewards; grey raw, black smoothed (σ {SIGMA_DEG}°);\n'
                  f'radius = activity above the unit\'s minimum over the row (raw peaks above the smoothed maximum are clipped), '
-                 f'the row\'s min and smoothed max at the right; the {n_top} tuned units of largest effect, then {n_units - n_top} at random', fontsize=7)
+                 f'the row\'s min and smoothed max at the right; the {n_top} tuned units of largest effect'
+                 + (f', then {n_units - n_top} at random' if n_units > n_top else ''), fontsize=7)
     return fig
 
 
@@ -2823,9 +2834,10 @@ def plot_progress_polar_periods(maps, units, labels, title='', selection='', n_l
     n_units, n_per = len(units), len(periods)
     shown = {P: min(len(maps[P]['loops']), n_loops) for P in periods}
     n_cols = max(shown.values()) + 1
-    fig, axes = plt.subplots(n_units * n_per, n_cols, figsize=(0.95 * n_cols + 1.4, 0.95 * n_units * n_per + 1.1),
+    height = 0.95 * n_units * n_per + 1.1
+    fig, axes = plt.subplots(n_units * n_per, n_cols, figsize=(0.95 * n_cols + 1.4, height),
                              subplot_kw={'projection': 'polar'}, squeeze=False)
-    fig.subplots_adjust(left=0.08, right=0.94, bottom=0.02, top=0.92, wspace=0.3, hspace=0.5)
+    fig.subplots_adjust(left=0.13, right=0.94, bottom=0.02, top=min(0.92, 1 - 1.0 / height), wspace=0.3, hspace=0.5)
     for i in range(n_units):
         rows, smooths = {}, {}
         for P in periods:
@@ -2854,6 +2866,70 @@ def plot_progress_polar_periods(maps, units, labels, title='', selection='', n_l
                  f'the episodes of a loop aligned by goal identity;\n'
                  f'one panel per held-out loop (the first {n_loops}) and the mean over that task\'s loops; spokes at the rewards; grey raw, black smoothed (σ {SIGMA_DEG}°);\n'
                  f'radius = activity above the unit\'s minimum over its rows (raw peaks above the smoothed maximum are clipped), min and smoothed max at the right; {selection}', fontsize=7)
+    return fig
+
+
+PEAK_GROUPS = ('full-maze agents', 'full-maze observers', 'ABC periods', 'AB periods')
+
+
+def plot_progress_peaks(records, n_bins=20):
+    """
+    Where the tuned units peak (run_goal_progress --peaks), one column per group of records. Top: every
+    tuned unit's peak in each state of its smoothed mean polar map, as a fraction of the state, pooled
+    over units and states as the thesis's fig. 4.4c pools neurons, tasks and states; trained filled, the
+    untrained twin's outline; dashed, a uniform spread. Bottom: the thesis's test's own 5-bin peaks, the
+    share of tuned units in each bin, the bars pooled over the group's nets and a dot per net. Returns
+    the figure.
+    """
+    setup_style()
+    fig, axes = plt.subplots(2, len(PEAK_GROUPS), figsize=(12, 6.4), squeeze=False)
+    fig.subplots_adjust(left=0.06, right=0.99, bottom=0.14, top=0.8, wspace=0.28, hspace=0.6)
+    dark, twin = NEUTRAL['agent'], NEUTRAL['reference']
+    edges = np.linspace(0, 1, n_bins + 1)
+    jitter = np.random.default_rng(0)
+    for j, group in enumerate(PEAK_GROUPS):
+        recs = [r for r in records if r['group'] == group]
+        ax = axes[0, j]
+        tuned = {}
+        for net in ('trained', 'untrained'):
+            have = [r[net] for r in recs if r.get(net)]
+            peaks = np.concatenate([np.ravel(n['state_peaks']) for n in have] + [np.zeros(0)])
+            share = np.histogram(peaks, edges)[0] / max(len(peaks), 1)
+            tuned[net] = sum(n['n_tuned'] for n in have)
+            if net == 'trained':
+                ax.bar(edges[:-1], share, width=np.diff(edges), align='edge', color=dark, lw=0)
+            else:
+                ax.stairs(share, edges, color=twin, lw=1.3)
+        ax.axhline(1 / n_bins, color=NEUTRAL['reference'], lw=0.6, ls='--')
+        ax.set_xlim(0, 1)
+        ax.set_xlabel('peak, fraction of the state')
+        ax.set_title(f"{group}: {len(recs)} nets\ntuned units {tuned['trained']:,} trained, {tuned['untrained']:,} twin", fontsize=7, loc='left')
+        if j == 0:
+            ax.set_ylabel('share of the peaks in each state')
+        ax = axes[1, j]
+        for k, (net, face) in enumerate((('trained', dark), ('untrained', 'white'))):
+            have = [np.array(r[net]['glm5_peaks'], float) for r in recs if r.get(net)]
+            pooled = np.sum(have, axis=0) if have else np.zeros(5)
+            x = np.arange(5) + (k - 0.5) * 0.38
+            ax.bar(x, pooled / max(pooled.sum(), 1), width=0.36, color=face, edgecolor=dark, lw=0.8)
+            for counts in have:
+                if counts.sum():
+                    ax.plot(x + jitter.uniform(-0.12, 0.12, 5), counts / counts.sum(), 'o', ms=2, mfc='white' if k else NEUTRAL['maze'],
+                            mec=twin, mew=0.5, ls='', zorder=3)
+        ax.axhline(0.2, color=NEUTRAL['reference'], lw=0.6, ls='--')
+        ax.set_xticks(range(5), ['0–.2', '.2–.4', '.4–.6', '.6–.8', '.8–1'])
+        ax.set_xlabel("progress bin, the thesis's test on legs of 5+ steps")
+        if j == 0:
+            ax.set_ylabel('share of the tuned units')
+    handles = [mpl.patches.Patch(color=dark, label='trained'), plt.Line2D([], [], color=twin, lw=1.3, label='untrained twin, top row'),
+               mpl.patches.Patch(facecolor='white', edgecolor=dark, lw=0.8, label='untrained twin, bottom row'),
+               plt.Line2D([], [], marker='o', ms=3, mfc=NEUTRAL['maze'], mec=twin, ls='', label='one net'),
+               plt.Line2D([], [], color=NEUTRAL['reference'], lw=0.6, ls='--', label='a uniform spread')]
+    fig.legend(handles=handles, frameon=False, loc='lower center', ncol=5, fontsize=7)
+    fig.suptitle('Where the goal-progress tuned units peak, trained against the untrained twin\n'
+                 'top: each tuned unit\'s peak in each state of its smoothed mean polar map, pooled over units and states as the thesis\'s fig. 4.4c '
+                 'pools neurons, tasks and states;\nin mouse mFC there are peaks in every bin, with a bump near 0.67 of the state. '
+                 'Bottom: the peak bin of the test\'s own 5-bin map, bars pooled over nets', fontsize=8, x=0.01, ha='left')
     return fig
 
 
@@ -2927,6 +3003,405 @@ def plot_size_trends(rows, title='ABC/AB nets against hidden size'):
     n = {H: (sum(r['H'] == H and r.get('finished', True) for r in rows), sum(r['H'] == H for r in rows)) for H in sizes}
     fig.suptitle(f"{title}: {', '.join(f'{H} units: {done} of {k} nets finished' for H, (done, k) in n.items())}; C4, 6 + 22 held-out loops; "
                  f"every measure from its stage's saved results (blank where a stage has not run)", fontsize=8)
+    return fig
+
+
+# ── generalisation against training loops (run_generalisation.py; user, 2026-10-23) ──
+GEN_CELLS = ('vanilla', 'leaky', 'gru', 'lstm')
+GEN_CELL_NAMES = {'vanilla': 'vanilla', 'leaky': 'leaky', 'gru': 'GRU', 'lstm': 'LSTM'}
+GEN_BLOCKS = {'agents': ('rl', 'dagger'), 'observers': ('stateful', 'window'), 'rescored': ('stateful',)}
+GEN_MARKERS = {'ABCD': 'o', '112': 'D', '57': 's'}          # ABCD; a C4 task set by its training loops
+GEN_ARROW = r'$\uparrow$'
+GEN_SUMMARY_ROWS = [('agents', 'known_shortest', 'level', 'known legs on a\nshortest path'),
+                    ('agents', 'closure_shortest', 'level', 'first return on a\nshortest path'),
+                    ('agents', 'known_shortest', 't90', 'steps to t90:\nknown legs'),
+                    ('agents', 'closure_shortest', 't90', 'steps to t90:\nfirst return'),
+                    ('observers', 'accuracy', 'level', 'next-reward accuracy\nafter the first lap'),
+                    ('rescored', 'first_return', 'level', 'stateful: accuracy\nat the first return'),
+                    ('observers', 'accuracy', 't90', 'steps to t90:\naccuracy')]
+GEN_CURVE_ROWS = [('rl', 'known_shortest', 'RL: known legs\non a shortest path'),
+                  ('rl', 'closure_shortest', 'RL: first return\non a shortest path'),
+                  ('dagger', 'known_shortest', 'DAgger: known legs\non a shortest path'),
+                  ('dagger', 'closure_shortest', 'DAgger: first return\non a shortest path'),
+                  ('stateful', 'accuracy', 'stateful: next-reward\naccuracy after lap 1'),
+                  ('window', 'accuracy', 'window: next-reward\naccuracy after lap 1')]
+GEN_SIZE_COLUMNS = [('RL, ABCD, vanilla', lambda r: r['condition'] == 'C1' and r['cell'] == 'vanilla'),
+                    ('RL, ABCD, leaky', lambda r: r['condition'] == 'C1' and r['cell'] == 'leaky'),
+                    ('GRU, AB', lambda r: r['condition'] == 'C4' and r['P'] == 2),
+                    ('GRU, ABC', lambda r: r['condition'] == 'C4' and r['P'] == 3)]
+
+
+def gen_set(r):
+    """'ABCD', or a C4 net's task set by its training loops: '112' (22 + 90) or '57' (22 + 35)"""
+    return 'ABCD' if r['condition'] == 'C1' else str(r['set_loops'])
+
+
+def gen_lane(r):
+    """A fixed factor on the loops axis per regime, so that nets at one loop count never collide"""
+    if r['arm'] == 'dagger':
+        return 1.13 if gen_set(r) == '57' else 1.05
+    return {'stateful': 0.93, 'window': 1.07}.get(r['arm'], 0.88 if r['bptt'] == 32 else 0.95)
+
+
+def gen_open(r):
+    """RL with backprop 64 is drawn open"""
+    return r['arm'] == 'rl' and r['bptt'] == 64
+
+
+def gen_num(v):
+    return np.nan if v is None else float(v)
+
+
+def gen_values(r, measure):
+    """(held-out, training loops) late means of a row's measure; 'first_return': the re-scored observer's"""
+    if measure == 'first_return':
+        fr = r.get('first_return') or {}
+        return gen_num(fr.get('test')), gen_num(fr.get('train'))
+    return gen_num(r['test'].get(measure)), gen_num(r['train'].get(measure))
+
+
+def draw_gen_levels(ax, rows, measure, x_of, group_of, bar=lambda x: (x / 1.04, x * 1.04)):
+    """Each net's late mean, held-out loops full and its own training loops pale; the agents' first return
+    beside each net's matched search, a short dotted bar over bar(x); per regime and backprop, a line
+    through the mean of the nets at each value of group_of (None: not on a line)"""
+    lines = {}
+    for r in rows:
+        x, (test, train) = x_of(r), gen_values(r, measure)
+        color = ARM_COLORS[r['arm']]
+        style = dict(color=color, mfc='white' if gen_open(r) else color, ls='', mew=0.8)
+        if np.isfinite(train):
+            ax.plot(x, train, GEN_MARKERS[gen_set(r)], ms=3, alpha=0.3, zorder=2, **style)
+        if np.isfinite(test):
+            ax.plot(x, test, GEN_MARKERS[gen_set(r)], ms=4, zorder=3, **style)
+            if group_of(r) is not None:
+                lines.setdefault((r['arm'], r['bptt']), {}).setdefault(group_of(r), []).append((x, test))
+        matched = gen_num(r['test'].get('matched_search_shortest'))
+        if measure == 'closure_shortest' and np.isfinite(matched):
+            ax.plot(bar(x), [matched, matched], color=color, lw=1.0, ls=(0, (1, 1)), zorder=2)
+    for (arm, bptt), points in lines.items():
+        if len(points) > 1:
+            keys = sorted(points)
+            ax.plot([np.mean([p[0] for p in points[k]]) for k in keys], [np.mean([p[1] for p in points[k]]) for k in keys],
+                    color=ARM_COLORS[arm], lw=0.9, ls='--' if arm == 'rl' and bptt == 64 else '-', zorder=1)
+
+
+def draw_gen_t90(ax, rows, measure, x_of):
+    """Each net's t90 on a log steps axis; still rising: an arrow at the budget; never learned: a cross at
+    the bottom of the panel"""
+    for r in rows:
+        p = r['plateau'].get(measure)
+        if not p:
+            continue
+        x, color = x_of(r), ARM_COLORS[r['arm']]
+        if p['learned'] is False:
+            ax.plot(x, 0.05, 'x', color=color, ms=4, mew=0.9, transform=ax.get_xaxis_transform(), clip_on=False)
+        elif p['rising']:
+            ax.plot(x, r['total_steps'], marker=GEN_ARROW, ls='', color=color, ms=8)
+        elif np.isfinite(gen_num(p['t90'])):
+            ax.plot(x, p['t90'], GEN_MARKERS[gen_set(r)], color=color, mfc='white' if gen_open(r) else color, ms=4, mew=0.8)
+    ax.set_yscale('log')
+    ax.axhline(4e8, color=NEUTRAL['reference'], lw=0.6, ls=':')
+    ax.set_ylim(5e4, 2e9)
+    ax.set_yticks([1e5, 1e6, 1e7, 1e8], ['0.1M', '1M', '10M', '100M'])
+    ax.yaxis.set_minor_formatter(mpl.ticker.NullFormatter())
+
+
+def gen_loops_axis(ax, top_labels=()):
+    """Training loops on a log axis: ABCD's levels below; the ABC/AB periods' counts on a top axis"""
+    ax.set_xscale('log')
+    ax.set_xlim(3.5, 1000)
+    ax.set_xticks([5, 35, 100, 250, 605], ['5', '35', '100', '250', '605'])
+    ax.set_xticks([22, 90], minor=True)
+    ax.xaxis.set_minor_formatter(mpl.ticker.NullFormatter())
+    if top_labels:
+        top = ax.secondary_xaxis('top')
+        top.set_xticks([x for x, _ in top_labels], [label for _, label in top_labels])
+        top.tick_params(labelsize=6, length=2, pad=1)
+
+
+def gen_chance(ax, rows, x_of):
+    """Chance for an observer: 1 / nodes, dashed across the panel for ABCD, short segments at the ABC/AB nets"""
+    if any(r['condition'] == 'C1' for r in rows):
+        ax.axhline(1 / 9, color=NEUTRAL['reference'], lw=0.6, ls='--', zorder=0)
+    for x in {x_of(r) for r in rows if r['condition'] == 'C4'}:
+        ax.plot([x / 1.06, x * 1.06], [1 / 8, 1 / 8], color=NEUTRAL['reference'], lw=0.6, ls='--', zorder=0)
+
+
+def gen_handles(rows, observers=True):
+    """The legend shared by the generalisation figures"""
+    dark = NEUTRAL['agent']
+    arms = [a for a in ARM_COLORS if any(r['arm'] == a for r in rows)]
+    handles = [plt.Line2D([], [], color=ARM_COLORS[a], marker='o', ls='-', lw=0.9, label=ARM_NAMES[a]) for a in arms]
+    sets = [s for s in GEN_MARKERS if any(gen_set(r) == s for r in rows)]
+    names = {'ABCD': 'ABCD', '112': 'ABC/AB, 22 + 90 loops', '57': 'ABC/AB, 22 + 35 loops'}
+    handles += [plt.Line2D([], [], color=dark, marker=GEN_MARKERS[s], ls='', label=names[s]) for s in sets]
+    if any(gen_open(r) for r in rows):
+        handles.append(plt.Line2D([], [], color=ARM_COLORS['rl'], marker='o', mfc='white', ls='--', lw=0.9, label='RL, backprop 64'))
+    handles += [plt.Line2D([], [], color=dark, marker='o', ms=3, alpha=0.3, ls='', label='its own training loops'),
+                plt.Line2D([], [], color=dark, lw=1.0, ls=(0, (1, 1)), label='matched search')]
+    if observers:
+        handles.append(plt.Line2D([], [], color=NEUTRAL['reference'], lw=0.6, ls='--', label='chance, 1 / nodes'))
+    handles += [plt.Line2D([], [], color=dark, marker=GEN_ARROW, ms=8, ls='', label='still rising at 4e8'),
+                plt.Line2D([], [], color=dark, marker='x', ls='', label='never learned')]
+    return handles
+
+
+def gen_reproduced(rows):
+    """(scores reproduced, scores re-scored) over the nets with a re-scored first return"""
+    done = {r['run']: r['first_return'] for r in rows if r.get('first_return')}
+    return (sum(fr['reproduced']['train'] + fr['reproduced']['test'] for fr in done.values()),
+            sum(2 * fr['tests'] for fr in done.values()), len(done))
+
+
+def plot_generalisation(rows, title='Generalisation against the number of training loops'):
+    """
+    One column per cell and one colour per regime. The agents' rows: known legs on a shortest path; the
+    first return to A on a shortest path, beside each net's matched search; the steps to t90 of each. The
+    observers' rows: next-reward accuracy after the first lap; the stateful observer's accuracy at the
+    first return; the steps to t90 of accuracy. x: the training loops of each net's period, ABCD and each
+    period of ABC/AB on its own. Late means over the last quarter of training (evaluate.late_scores),
+    pale for the net's own training loops; t90, still rising and never learned as evaluate.plateau.
+    Rows of run_generalisation at 128 units. Returns the figure.
+    """
+    setup_style()
+    rows = [r for r in rows if r['H'] == 128]
+    fig, axes = plt.subplots(len(GEN_SUMMARY_ROWS), len(GEN_CELLS), figsize=(10, 14), squeeze=False)
+    fig.subplots_adjust(left=0.09, right=0.98, top=0.87, bottom=0.11, hspace=0.62, wspace=0.3)
+    x_of = lambda r: r['loops'] * gen_lane(r)
+    group_of = lambda r: r['loops'] if r['condition'] == 'C1' else None
+    for i, (block, measure, kind, label) in enumerate(GEN_SUMMARY_ROWS):
+        labelled = False
+        for j, cell in enumerate(GEN_CELLS):
+            ax = axes[i, j]
+            sel = [r for r in rows if r['cell'] == cell and r['arm'] in GEN_BLOCKS[block]]
+            if not sel:
+                ax.set_visible(False)
+                continue
+            if kind == 'level':
+                draw_gen_levels(ax, sel, measure, x_of, group_of)
+                ax.set_ylim(-0.03, 1.05)
+                if block != 'agents':
+                    gen_chance(ax, sel, x_of)
+            else:
+                draw_gen_t90(ax, sel, measure, x_of)
+            top = [(22, 'AB 22')] * any(r['P'] == 2 for r in sel) + [(90, 'ABC 90')] * any(gen_set(r) == '112' and r['P'] == 3 for r in sel)
+            gen_loops_axis(ax, top if i in (0, 4) else ())
+            if not labelled:
+                ax.set_ylabel(label)
+                labelled = True
+            if i == 0:
+                ax.set_title(GEN_CELL_NAMES[cell], pad=14)
+            if i in (3, 6):
+                ax.set_xlabel("training loops of the net's period")
+    fig.text(0.01, axes[0, 1].get_position().y1 + 0.03, 'Agents: RL and DAgger act in the maze', fontweight='bold', va='bottom')
+    observers = 'Observers: stateful and window\nwatch the oracle and predict\nthe next reward'
+    if not axes[4, 0].get_visible():                  # the vanilla column has no observers: the header goes there
+        box = axes[4, 0].get_position()
+        fig.text(box.x0 - 0.05, box.y1, observers, fontweight='bold', va='top')
+        fig.text(box.x0 - 0.05, box.y1 - 0.05, 'vanilla: RL only', color=NEUTRAL['reference'], va='top')
+    else:
+        fig.text(0.01, axes[4, 1].get_position().y1 + 0.03, observers.replace('\n', ' '), fontweight='bold', va='bottom')
+    k, n, nets = gen_reproduced(rows)
+    held = sorted({(r['condition'], r['P'], r['held_out']) for r in rows})
+    fig.suptitle(
+        f"{title}: each net's mean over its held-out tests from 3e8 of 4e8 steps; pale: the same tests on its own training loops; "
+        f"128 units, seeds 2 and 3\nheld-out loops: {', '.join(f'{name} {h}' for name, h in (('ABCD', h) if c == 'C1' else ('ABCDE'[:P], h) for c, P, h in held))}; "
+        f"ABCD trained on 5 to 605 loops, ABC/AB on 22 AB and 35 or 90 ABC\n"
+        f"t90: the steps at which the curve, smoothed over 3 tests, has made 90% of its gain from step 0 to its late level; "
+        f"steps as trained, 1,024 per update, the window arm 800\n"
+        f"stateful first return re-scored on the episodes of its logged tests, {nets} nets: {k:,} of {n:,} scores reproduced exactly\n"
+        f"for an observer, AB's first return is a guess: at the second reward an AB loop cannot yet be told from ABC",
+        fontsize=7.5, x=0.01, ha='left')
+    fig.legend(handles=gen_handles(rows), frameon=False, loc='lower center', ncol=6, fontsize=7)
+    return fig
+
+
+def plot_generalisation_curves(rows, title='Where each net levels off'):
+    """
+    The held-out curves behind plot_generalisation's t90 rows: one row per regime and measure, one column
+    per cell; one line per net, pale for few training loops and full colour for many, ABCD solid, ABC
+    dashed, AB dotted. Each net's t90 a marker on its smoothed curve, its late level a bar over the last
+    quarter (shaded); still rising: an arrow; never learned: a cross. Rows of run_generalisation at 128 units.
+    Returns the figure.
+    """
+    from taskspace_rnns.evaluate import smoothed
+    setup_style()
+    rows = [r for r in rows if r['H'] == 128]
+    fig, axes = plt.subplots(len(GEN_CURVE_ROWS), len(GEN_CELLS), figsize=(10, 12.5), squeeze=False)
+    fig.subplots_adjust(left=0.1, right=0.98, top=0.9, bottom=0.1, hspace=0.45, wspace=0.25)
+    span = np.log(605) - np.log(5)
+    for i, (arm, measure, label) in enumerate(GEN_CURVE_ROWS):
+        labelled = False
+        for j, cell in enumerate(GEN_CELLS):
+            ax = axes[i, j]
+            sel = sorted((r for r in rows if r['arm'] == arm and r['cell'] == cell), key=lambda r: r['loops'])
+            if not sel:
+                ax.set_visible(False)
+                continue
+            ax.axvspan(300, 400, color='0.93', lw=0, zorder=0)
+            for r in sel:
+                w = 0.25 + 0.75 * np.clip((np.log(r['loops']) - np.log(5)) / span, 0, 1)
+                color = tuple(1 - w * (1 - np.array(mpl.colors.to_rgb(ARM_COLORS[arm]))))
+                steps = np.array(r['curve']['steps'], float)
+                v = np.array([gen_num(x) for x in r['curve'][measure]], float)
+                ax.plot(steps / 1e6, v, color=color, lw=0.8, ls={4: '-', 3: '--', 2: ':'}[r['P']], zorder=2)
+                p = r['plateau'][measure]
+                late = gen_num(p['late'])
+                ax.plot([550, 1100], [late, late], color=color, lw=2.2, solid_capstyle='butt', zorder=3)   # past the end of training
+                if p['learned'] is False:
+                    ax.plot(1350, late, 'x', color=color, ms=4, mew=0.9, clip_on=False, zorder=4)
+                elif p['rising']:
+                    ax.plot(1350, late, marker=GEN_ARROW, ls='', color=color, ms=8, clip_on=False, zorder=4)
+                elif np.isfinite(gen_num(p['t90'])):
+                    at = np.flatnonzero(steps == p['t90'])
+                    y = smoothed(v)[at[0]] if len(at) else np.nan
+                    ax.plot(p['t90'] / 1e6, y, GEN_MARKERS[gen_set(r)], color=color, mfc='white' if gen_open(r) else color,
+                            mec=ARM_COLORS[arm], ms=4, mew=0.8, zorder=4)
+            log_steps(ax, 1500)                        # the room past 400M holds each net's late level
+            ax.axvline(400, color=NEUTRAL['reference'], lw=0.5, zorder=0)
+            ax.set_ylim(-0.03, 1.05)
+            if arm in GEN_BLOCKS['observers']:
+                for nodes, ls in ((9, '--'), (8, ':')):
+                    if any((r['condition'] == 'C1') == (nodes == 9) for r in sel):
+                        ax.axhline(1 / nodes, color=NEUTRAL['reference'], lw=0.6, ls=ls, zorder=0)
+            if not labelled:
+                ax.set_ylabel(label)
+                labelled = True
+            if i == 0:
+                ax.set_title(GEN_CELL_NAMES[cell])
+            if i == len(GEN_CURVE_ROWS) - 1:
+                ax.set_xlabel('training steps, M')
+    dark = NEUTRAL['agent']
+    shades = [plt.Line2D([], [], color=tuple(1 - w * (1 - np.array(mpl.colors.to_rgb(dark)))), lw=2.2, label=f'{n} loops')
+              for n, w in ((5, 0.25), (35, 0.25 + 0.75 * np.log(7) / span), (605, 1.0))]
+    handles = shades + [plt.Line2D([], [], color=dark, ls=ls, lw=0.8, label=name) for ls, name in (('-', 'ABCD'), ('--', 'ABC'), (':', 'AB'))]
+    handles += [plt.Line2D([], [], color=dark, marker='o', ls='', label='t90, on the smoothed curve'),
+                plt.Line2D([], [], color=dark, lw=2.2, label="late level: the last quarter's mean, right of 400M"),
+                plt.Line2D([], [], color=dark, marker=GEN_ARROW, ms=8, ls='', label='still rising'),
+                plt.Line2D([], [], color=dark, marker='x', ls='', label='never learned')]
+    fig.legend(handles=handles, frameon=False, loc='lower center', ncol=6, fontsize=7)
+    held = sorted({(r['condition'], r['P'], r['held_out']) for r in rows})
+    fig.suptitle(f"{title}: every net's held-out curve, the plateau rows of the summary figure\n"
+                 f"training loops: ABCD 5 to 605, ABC/AB 22 AB and 35 or 90 ABC; held-out loops: "
+                 f"{', '.join(('ABCD' if c == 'C1' else 'ABCDE'[:P]) + f' {h}' for c, P, h in held)}; 128 units, seeds 2 and 3; "
+                 f"steps as trained", fontsize=8, x=0.01, ha='left')
+    return fig
+
+
+def plot_generalisation_sizes(rows, title='Generalisation against hidden size'):
+    """
+    plot_generalisation's agent rows against the hidden units, where size was varied: RL on ABCD at 605
+    training loops, vanilla and leaky at 128, 230 and 268 units with backprop 32 (filled) or 64 (open); and
+    the GRUs of ABC/AB at 112 loops, RL and DAgger at 64 to 512 units, each period on its own. Returns the figure.
+    """
+    setup_style()
+    fig, axes = plt.subplots(4, len(GEN_SIZE_COLUMNS), figsize=(9.5, 8.5), squeeze=False)
+    fig.subplots_adjust(left=0.1, right=0.98, top=0.86, bottom=0.13, hspace=0.55, wspace=0.3)
+    for j, (name, keep) in enumerate(GEN_SIZE_COLUMNS):
+        sel = [r for r in rows if keep(r)]
+        sizes = sorted({r['H'] for r in sel})
+        loops = sorted({(r['loops'], r['held_out']) for r in sel})
+        # sizes equally spaced, in order; a fixed offset per regime and backprop
+        x_of = lambda r, sizes=sizes: sizes.index(r['H']) + {'dagger': 0.15}.get(r['arm'], -0.15 if r['bptt'] == 32 else 0.0)
+        for i, (block, measure, kind, label) in enumerate(GEN_SUMMARY_ROWS[:4]):
+            ax = axes[i, j]
+            if not sel:
+                ax.set_visible(False)
+                continue
+            if kind == 'level':
+                draw_gen_levels(ax, sel, measure, x_of, lambda r: r['H'], bar=lambda x: (x - 0.07, x + 0.07))
+                ax.set_ylim(-0.03, 1.05)
+            else:
+                draw_gen_t90(ax, sel, measure, x_of)
+            ax.set_xticks(range(len(sizes)), [str(s) for s in sizes])
+            ax.set_xlim(-0.6, len(sizes) - 0.4)
+            if j == 0:
+                ax.set_ylabel(label)
+            if i == 0:
+                ax.set_title(f"{name}\n{', '.join(f'{n} training loops, {h} held-out' for n, h in loops)}")
+            if i == 3:
+                ax.set_xlabel('hidden units')
+    fig.legend(handles=gen_handles(rows, observers=False), frameon=False, loc='lower center', ncol=5, fontsize=7)
+    fig.suptitle(f"{title}: each net's mean over its held-out tests from 3e8 of 4e8 steps, pale for its own training loops; "
+                 f"seeds 2 and 3; t90 and the arrows as in the summary figure", fontsize=8, x=0.01, ha='left')
+    return fig
+
+
+# ABCD's training loops, an ordered ramp sampled from viridis at 0.86, 0.66, 0.46, 0.26 and 0.04 (gridmaze-colors:
+# viridis for an ordered quantity); its pale yellow end is left out, invisible on white
+LOOP_COLORS = {5: '#a2da37', 35: '#32b67a', 100: '#24868e', 250: '#3a548c', 605: '#471063'}
+
+
+def gen_curve_matrix(nets, key, measure, steps):
+    """(nets, tests) array of one measure's curves, each net's put on the given test steps"""
+    out = []
+    for r in nets:
+        s = np.array(r['curve']['steps'], float)
+        v = np.array([gen_num(x) for x in r[key][measure]], float)
+        out.append(v if len(s) == len(steps) and np.array_equal(s, steps) else np.interp(steps, s, v))
+    return np.array(out)
+
+
+def plot_generalisation_by_loops(rows, title='ABCD: held-out learning curves by the number of training loops'):
+    """
+    ABCD only: for each regime, measure and cell, one curve per number of training loops against training
+    steps, the mean of the nets with that many loops, the band between them, and dashed the same tests on
+    their own training loops. The agents' first return beside the matched search, dotted, the mean over the
+    panel's nets; the observers' chance, 1/9, dashed. Rows of run_generalisation.abcd_rows. Returns the figure.
+    """
+    setup_style()
+    rows = [r for r in rows if r['condition'] == 'C1']
+    fig, axes = plt.subplots(len(GEN_CURVE_ROWS), len(GEN_CELLS), figsize=(10, 12.5), squeeze=False)
+    fig.subplots_adjust(left=0.1, right=0.98, top=0.9, bottom=0.11, hspace=0.45, wspace=0.25)
+    for i, (arm, measure, label) in enumerate(GEN_CURVE_ROWS):
+        labelled = False
+        for j, cell in enumerate(GEN_CELLS):
+            ax = axes[i, j]
+            sel = [r for r in rows if r['arm'] == arm and r['cell'] == cell]
+            if not sel:
+                ax.set_visible(False)
+                continue
+            steps = np.array(sel[0]['curve']['steps'], float)
+            with np.errstate(all='ignore'), warnings.catch_warnings():
+                warnings.simplefilter('ignore', RuntimeWarning)          # a test every seed lost: all-NaN
+                for loops in sorted({r['loops'] for r in sel}):
+                    nets = [r for r in sel if r['loops'] == loops]
+                    test = gen_curve_matrix(nets, 'curve', measure, steps)
+                    train = gen_curve_matrix(nets, 'curve_train', measure, steps)
+                    color = LOOP_COLORS.get(loops, NEUTRAL['agent'])
+                    ax.fill_between(steps / 1e6, np.nanmin(test, 0), np.nanmax(test, 0), color=color, alpha=0.18, lw=0, zorder=1)
+                    ax.plot(steps / 1e6, np.nanmean(train, 0), color=color, lw=0.8, ls='--', alpha=0.55, zorder=2)
+                    ax.plot(steps / 1e6, np.nanmean(test, 0), color=color, lw=1.1, zorder=3)
+                if measure == 'closure_shortest':
+                    matched = gen_curve_matrix(sel, 'curve', 'matched_search_shortest', steps)
+                    ax.plot(steps / 1e6, np.nanmean(matched, 0), color=NEUTRAL['reference'], lw=0.9, ls=':', zorder=2)
+            if arm in GEN_BLOCKS['observers']:
+                ax.axhline(1 / 9, color=NEUTRAL['reference'], lw=0.6, ls='--', zorder=0)
+            log_steps(ax, 400)
+            ax.set_ylim(-0.03, 1.05)
+            if not labelled:
+                ax.set_ylabel(label)
+                labelled = True
+            if i == 0:
+                ax.set_title(GEN_CELL_NAMES[cell])
+            if i == len(GEN_CURVE_ROWS) - 1:
+                ax.set_xlabel('training steps, M')
+    present = sorted({r['loops'] for r in rows})
+    dark = NEUTRAL['agent']
+    handles = [plt.Line2D([], [], color=LOOP_COLORS.get(n, dark), lw=1.6, label=f'{n} training loops') for n in present]
+    handles += [plt.Line2D([], [], color=dark, lw=1.1, label='held-out loops'),
+                plt.Line2D([], [], color=dark, lw=0.8, ls='--', alpha=0.55, label="the nets' own training loops"),
+                mpl.patches.Patch(color=dark, alpha=0.18, lw=0, label='between the seeds'),
+                plt.Line2D([], [], color=NEUTRAL['reference'], lw=0.9, ls=':', label="matched search, the panel's nets"),
+                plt.Line2D([], [], color=NEUTRAL['reference'], lw=0.6, ls='--', label='chance, 1/9')]
+    fig.legend(handles=handles, frameon=False, loc='lower center', ncol=5, fontsize=7)
+    seeds = sorted({r['seed'] for r in rows})
+    per_line = sorted({sum(q['arm'] == r['arm'] and q['cell'] == r['cell'] and q['loops'] == r['loops'] for q in rows) for r in rows})
+    held = sorted({r['held_out'] for r in rows})
+    fig.suptitle(f"{title}: each line the mean of {' or '.join(map(str, per_line))} nets, seeds {' and '.join(map(str, seeds))}, "
+                 f"the band between them; dashed, the same tests on the nets' own training loops\n"
+                 f"held-out: {', '.join(map(str, held))} loops; 128 units; RL with backprop 32; "
+                 f"steps as trained, 1,024 per update, the window arm 800", fontsize=8, x=0.01, ha='left')
     return fig
 
 

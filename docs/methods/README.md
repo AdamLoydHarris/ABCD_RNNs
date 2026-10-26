@@ -16,7 +16,7 @@ each design change.
 | [01_task_and_environment.md](01_task_and_environment.md) | maze, reward, loops, held-out split, task levels, conditions, oracles | used |
 | [02_networks.md](02_networks.md) | network input, the four recurrent cells, readouts, sizes | used |
 | [03_training.md](03_training.md) | A2C, windowed backprop, budgets, checkpoints and resume, waves; supervised arms | used; the teacher-forced arm built, not run |
-| [04_evaluation.md](04_evaluation.md) | tests during training, leg categories, the closure test, the gate, memorisation | used |
+| [04_evaluation.md](04_evaluation.md) | tests during training, leg categories, the closure test, the gate, memorisation; generalisation against training loops, the observers' first return replayed exactly, and steps to plateau, t90 (2026-10-23) | used |
 | [05_recordings.md](05_recordings.md) | recording activity on held-out loops, policies, task variables per step | used |
 | [06_rank_subspaces.md](06_rank_subspaces.md) | goal-rank subspaces after Xie et al. 2022: geometry, maps, decoders, controls; against the untrained twin and across arms, with sizes relative to each recording's activity (2026-10-22) | used |
 | [07_animations.md](07_animations.md) | milestone animations; behaviour beside the rank subspaces; each period of a mixed condition at the same checkpoints (`--by_period`, 2026-10-14) | used |

@@ -22,6 +22,17 @@ teacher-forced gate is built, not yet run.
 memorised them. A network that recalls a trained loop takes even first-lap legs on a shortest
 path.
 
+**Generalisation against training loops** (2026-10-23).
+- **Each net is one point.** Its mean over the tests of the last quarter of training, against how
+  many loops it trained on. ABCD and each loop length of ABC/AB are separate points.
+- **The two measures.** Known legs on a shortest path, and the first return to A on a shortest
+  path, which is one-shot inference.
+- **The observers.** They don't act, so they get next-reward accuracy, and the stateful observer
+  also its accuracy at the first return alone: right after the reward that closes the first lap,
+  where is the next reward?
+- **Where a curve levels off.** t90 is the step at which a net has made 90% of its gain from step 0
+  to its late level. A net still climbing at the end of training is marked as still rising.
+
 ## Methods
 
 ### Tests during training
@@ -103,6 +114,65 @@ First-lap legs on a shortest path, measured on the network's training loops.
 - Closure minus matched search is not used on training loops. If first-lap legs are recalled too,
   the difference goes to zero even when behaviour is near perfect.
 
+### Generalisation against training loops
+
+`run_generalisation.py`, decided by Adam on 2026-10-23.
+- **Nets.** Every net of C1 and C4 at the full budget of 4e8 steps, seeds 2 and 3, with no curriculum.
+  The 3e8 pilot, C2, the S3 specialists and the nets started from them are left out.
+- **One row per net and loop length.** A C4 net gives an AB row and an ABC row.
+- **x.** The training loops of that loop length: ABCD 5, 35, 100, 250 or 605; AB 22; ABC 35 or 90.
+- **y.** The mean over the tests from 0.75 of the budget, 21 tests, of each measure, on held-out
+  loops and on the net's own training loops (`evaluate.late_scores`, `split='train'` for the latter):
+
+| arm | measures |
+|---|---|
+| RL, DAgger | known legs on a shortest path; closure legs on a shortest path, the raw rate, beside the length-matched search rate |
+| stateful, window | next-reward accuracy after the first lap; the stateful observer's accuracy at the first return, below |
+
+### The observers' first return
+
+- **The step.** The one whose input carries an episode's $P$-th reward, where the next reward is
+  back at A for the first time (`train_supervised.first_return_steps`). Predicting A there needs the
+  loop to be inferred in one shot.
+- **Not logged in training.** The logged accuracy pools every reward step after the first lap, of
+  which this step is about 1.5%. `score_watching(first_return=True)` adds `first_return_accuracy` and
+  `first_return_n`, pooled and by period, and leaves the other entries as they were.
+- **Exact replay of the logged tests.** An observer's test draws only from the evaluation stream,
+  which each checkpoint saves after its tests, and uses no torch randomness. So test $k$ replays
+  exactly:
+  - load the weights of checkpoint $k$;
+  - set the evaluation environment, seeded `seed + 10,000`, to the stream saved in checkpoint
+    $k-1$;
+  - score the training loops, then the held-out loops, as training did.
+
+  `run_generalisation.rescore` does this for the tests from 0.75 of the budget. It marks each row
+  `reproduces` when the score without the new entries equals the history row exactly. So the first
+  return is read on the very episodes of the logged tests.
+- **Stateful observer only.** The window observer's first full window ends at step 24. The first
+  return falls before that in 83% of ABCD episodes, 99.6% of AB and 97% of ABC, by the oracle's own
+  episodes.
+- **AB is a guess.** At an AB episode's second reward, a held-out AB loop cannot yet be told from
+  ABC. So AB's first return measures the observer's guess between A and an unseen C, not its
+  memory. ABC's first return comes after the loop has shown it is not AB.
+
+### Where a curve levels off: t90
+
+`evaluate.plateau`, on one held-out curve of tests $v_i$ at steps $s_i$, with $v_0$ the step-0 test and
+$\bar v_\text{late}$ the mean of the tests from 0.75 of the budget:
+- **gain.** $g = \bar v_\text{late} - v_0$. A net with $g < 0.1$ never learned and has no t90.
+- **t90.** With $\tilde v$ the centred running mean over 3 tests, NaN tests skipped:
+
+  $$t_{90} = \min\{\, s_i : \tilde v_i \ge v_0 + 0.9\, g \,\}.$$
+
+  A step at $s$ gives $t_{90}$ one test later, from the smoothing.
+- **Still rising.** The least-squares slope of the late tests against steps / 1e8 is above twice its
+  standard error and above 0.02 per 1e8 steps. Its late level is then not a plateau, and the figures
+  draw an arrow at the budget instead of a t90. The floor keeps nets at ceiling with tiny test noise
+  from counting: a DAgger net at 1.00 has a test s.d. of 0.0005 and slopes of +0.001 per 1e8 that pass
+  2 SE alone.
+- **Steps as trained.** RL, DAgger and stateful count steps of 32 parallel episodes, one update per
+  1,024. The window arm counts the network steps of its 25-step windows, one update per 800.
+
 ### Re-scoring the best networks
 
 - **Status.** An ad hoc check, run once to choose the nets to record. No script in the repo does it;
@@ -120,6 +190,10 @@ First-lap legs on a shortest path, measured on the network's training loops.
 | gate part 2 | closure test, one-sided permutation p < 0.05, 2,000 permutations, strata by shortest length |
 | supervised gates | accuracy ≥ 0.8 at the moments where memory is needed |
 | re-scoring, ad hoc | 1,024 identical held-out episodes, seed 777 |
+| late means, generalisation | tests from 0.75 of the budget: 21 for a 4e8 run, held-out and training loops |
+| observers' first return | the step carrying the $P$-th reward; stateful arm; 256 episodes per test, replayed exactly |
+| t90 | 90% of the gain from step 0 to the late level, curve smoothed over 3 tests; never learned below a gain of 0.1 |
+| still rising | late slope > 2 SE and > 0.02 per 1e8 steps |
 
 ## Synthetic checks
 
@@ -130,6 +204,10 @@ First-lap legs on a shortest path, measured on the network's training loops.
 | full oracle fails part 2 | an agent that knows the loop takes every known leg on a shortest path (1.0) but has nothing to infer, so its closure legs are no better than its search legs | `tests/test_gate.py` |
 | period by period | a mix of periods passes only when every period passes on its own; an observer with AB at 0.796 and ABC at 0.93 fails; one period is judged by its gate, or an observer's by its accuracy | `tests/test_gate.py::test_a_mix_of_periods_passes_only_period_by_period` |
 | the last-quarter rule | a run passes when most of its tests from 3e8 of 4e8 steps pass, each period on its own; a tie fails; no verdict before the first late test | `tests/test_gate.py::test_a_run_passes_when_most_late_tests_pass` |
+| t90 and still rising | on the real test schedule: a step at 5e7 gives t90 5.5e7; a logistic, 6.5e7; flat at 1/9 never learned; a late ramp of 0.075 per 1e8 is rising; a ceiling at 0.99 with s.d. 0.003 is not; a slope of 0.01 per 1e8 with s.d. 0.0005 passes 2 SE but not the floor; NaN tests change nothing; late equals `late_scores` | `tests/test_generalisation.py::test_plateau_on_planted_curves` |
+| the first-return step | hand-made rewards for $P$ = 4, 2, 3: exactly the $P$-th reward of each episode, none where lap 1 never closes | `tests/test_generalisation.py::test_first_return_steps_on_hand_made_rewards` |
+| a planted watcher | through `score_watching`: a watcher that knows the loop scores 1.0 at the first return; one that names the place just rewarded there scores 0.0, and its accuracy is $1 - n_\text{first}/n$ exactly; on ABC/AB, one that takes every loop for ABC scores 1.0 at ABC's first return and 0.0 at AB's; without `first_return` nothing changes | `tests/test_generalisation.py::test_planted_watcher_through_score_watching` |
+| exact replay | the tiny stateful C1 and C4 runs: every logged test reproduced on both splits; started past step 0 without the saved stream, they are not | `tests/test_generalisation.py::test_rescore_replays_the_logged_tests` |
 
 **History.** The first closure test counted the leg from the start node as a search leg. An
 untrained LSTM then "passed" (p = 0.005, 0.23 vs 0.10), because that leg is the only one that does
@@ -142,8 +220,22 @@ not start at a goal. Search legs now start at a goal. "No previous move" was als
   `score_agent`, `oracle_reward_per_100`, `GATE_SHORTEST`, `GATE_P`.
   - The verdicts: `GATE_ACCURACY`, the observers' 0.8; `LATE`, the last quarter's start at 0.75 of
     the budget; `period_passes`, `passes`, `run_passes`; `late_scores`, the late tests' mean scores.
+  - Where a curve levels off: `plateau`, `smoothed`, `late_slope`; `T90`, `SMOOTH`, `MIN_GAIN`, `RISING_SE`,
+    `RISING_MIN`.
 - `src/taskspace_rnns/train_a2c.py`: `score_split`, the tests at each checkpoint.
-- `src/taskspace_rnns/train_supervised.py`: `score_watching`, `score_dagger`.
+- `src/taskspace_rnns/train_supervised.py`: `score_watching`, with `first_return=True` the observers'
+  first return; `first_return_steps`; `score_dagger`.
+- `src/taskspace_rnns/run_generalisation.py`: `rescore`, the exact replay; `net_rows`, `collect_all`,
+  `level_table`. Commands:
+  - `python -m taskspace_rnns.run_generalisation trained_models/<stateful run> --rescore --tag v1`, about
+    30 s per run, writing `data/results/first_return_<run>_v1.json`;
+  - `python -m taskspace_rnns.run_generalisation --table --tag v1`;
+  - `python -m taskspace_rnns.run_generalisation --figure --tag v1`, writing
+    `data/results/generalisation_v1.json` and `figures/generalisation/<date>_{summary,curves,sizes}_v1`,
+    drawn by `plotting.plot_generalisation`, `plot_generalisation_curves` and
+    `plot_generalisation_sizes`;
+  - `--figure --figures abcd --tag v1`: ABCD's held-out learning curves, one per number of training loops, the mean
+    of the seeds with the band between them and the training-loop curves dashed, `plot_generalisation_by_loops`.
 - `src/taskspace_rnns/plotting.py`: the figures of the tests, one `--kind` each.
 
 | `--kind` | figure | function |

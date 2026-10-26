@@ -20,6 +20,9 @@ A mix of loop lengths (C3, C4) passes only when every period passes on its own (
 2026-10-13): the pooled gate can hide a failing period.
 A run passes when most of its tests in the last quarter of its budget pass (run_passes; user,
 2026-10-14): one test of a period that hovers at the gate decides by chance.
+Where a test curve levels off (plateau; user, 2026-10-23): t90, the first test at which the smoothed
+curve has made 90% of its gain over the run, for nets that gained at least 0.1; a curve whose last
+quarter still climbs, above 2 SE and above 0.02 per 1e8 steps, is still rising and has no plateau.
 """
 # %%
 import numpy as np
@@ -231,17 +234,81 @@ def run_passes(rows, total_steps, period=None):
     return bool(np.mean(verdicts) > 0.5)
 
 
-def late_scores(rows, total_steps):
+def late_scores(rows, total_steps, split='test'):
     """A run's held-out test scores averaged over its tests from LATE of its budget on, by period for a
     mix of loop lengths ({'2': {...}, '3': {...}}), else {None: {...}}: every numeric entry of the tests
-    (known_shortest, closure_shortest, reward_per_100; an observer's accuracy)"""
+    (known_shortest, closure_shortest, reward_per_100; an observer's accuracy). split='train': the same
+    for the scores on the run's own training loops"""
     collected = {}
-    for test in (r['test'] for r in rows if r['steps'] >= LATE * total_steps):
+    for test in (r[split] for r in rows if r['steps'] >= LATE * total_steps):
         for P, score in (test['by_period'].items() if 'by_period' in test else [(None, test)]):
             for key, value in score.items():
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
                     collected.setdefault(P, {}).setdefault(key, []).append(value)
     return {P: {k: float(np.nanmean(v)) for k, v in d.items()} for P, d in collected.items()}
+
+
+# ── where a test curve levels off (user, 2026-10-23) ─────────────────────────
+T90 = 0.9                    # steps to plateau: the first test at which the curve has made 90% of its gain
+SMOOTH = 3                   # tests in the centred running mean that t90 reads
+MIN_GAIN = 0.1               # a net whose late level is less than this above its step-0 test never learned
+RISING_SE, RISING_MIN = 2.0, 0.02    # still rising: a late slope above 2 SE and above 0.02 per 1e8 steps
+
+
+def smoothed(values, k=SMOOTH):
+    """(n,) centred running mean over k tests, NaN ignored; the ends average the tests they have"""
+    v = np.asarray(values, float)
+    out = np.full(len(v), np.nan)
+    for i in range(len(v)):
+        window = v[max(0, i - k // 2):i + k // 2 + 1]
+        if np.isfinite(window).any():
+            out[i] = np.nanmean(window)
+    return out
+
+
+def late_slope(steps, values, total_steps):
+    """(slope, standard error) per 1e8 steps of the tests from LATE of the budget on, by least squares;
+    (nan, nan) with fewer than 3 finite tests"""
+    s, v = np.asarray(steps, float), np.asarray(values, float)
+    keep = (s >= LATE * total_steps) & np.isfinite(v)
+    if keep.sum() < 3:
+        return np.nan, np.nan
+    x, y = s[keep] / 1e8, v[keep]
+    dx = x - x.mean()
+    slope = (dx @ (y - y.mean())) / (dx @ dx)
+    residual = y - y.mean() - slope * dx
+    return float(slope), float(np.sqrt(residual @ residual / (len(y) - 2) / (dx @ dx)))
+
+
+def plateau(steps, values, total_steps):
+    """
+    Where one test curve levels off, read from its tests (steps, values) over a run's budget:
+        start    the step-0 test (else the first finite test, at start_steps)
+        late     the mean of the tests from LATE of the budget on, as late_scores
+        learned  late - start >= MIN_GAIN; a net that gained less never learned and has no t90
+        t90      steps of the first test whose smoothed value reaches start + T90 * (late - start)
+        rising   the late slope is above RISING_SE standard errors and above RISING_MIN per 1e8 steps:
+                 the curve has not levelled off within the budget, so late is no plateau
+    NaN tests are skipped. Returns a dict (nan, or None for the verdicts, where undefined).
+    """
+    s, v = np.asarray(steps, float), np.asarray(values, float)
+    out = {'start': np.nan, 'start_steps': np.nan, 'late': np.nan, 'gain': np.nan, 'learned': None,
+           't90': np.nan, 'slope': np.nan, 'slope_se': np.nan, 'rising': None}
+    finite = np.flatnonzero(np.isfinite(v))
+    late = (s >= LATE * total_steps) & np.isfinite(v)
+    if not len(finite) or not late.any():
+        return out
+    first = finite[0]
+    out.update(start=float(v[first]), start_steps=float(s[first]), late=float(v[late].mean()))
+    out['gain'] = out['late'] - out['start']
+    out['learned'] = bool(out['gain'] >= MIN_GAIN)
+    out['slope'], out['slope_se'] = late_slope(s, v, total_steps)
+    if np.isfinite(out['slope_se']):
+        out['rising'] = bool(out['slope'] > RISING_SE * out['slope_se'] and out['slope'] > RISING_MIN)
+    if out['learned']:
+        reached = np.flatnonzero(smoothed(v) >= out['start'] + T90 * out['gain'])
+        out['t90'] = float(s[reached[0]]) if len(reached) else np.nan
+    return out
 
 
 def score_agent(record, maze):

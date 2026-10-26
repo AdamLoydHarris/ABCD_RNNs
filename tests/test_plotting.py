@@ -4,7 +4,7 @@ Created on Wed Oct 14 2026
 
 @author: aharris
 
-The figures for each period on its own draw from real run folders (tiny runs trained here):
+The figures for each period on its own draw from real run folders (tiny runs, trained in conftest.py):
     - plot_period_curves for agents (RL and DAgger on C4, RL on C1) and for observers (stateful C4)
     - plot_pass_rates, whose table is each net's verdict on its late tests, evaluate.run_passes
     - the pilot grid with a C4 row among C1 rows
@@ -13,31 +13,12 @@ The figures for each period on its own draw from real run folders (tiny runs tra
 import numpy as np
 import pytest
 
-from taskspace_rnns import train_a2c, train_supervised
 from taskspace_rnns.evaluate import run_passes
 from taskspace_rnns.plotting import (plot_period_curves, plot_pass_rates, plot_passive_curves, pass_table,
                                      oracle_ceiling, load_history, run_args, run_arm, variant)
 from taskspace_rnns.tasks import CONDITIONS
 
-# every run 2 episodes of 4 environments x 64 steps, so all share one budget
-SMALL = ['--n_envs', '4', '--episode_len', '64', '--total_steps', '512', '--eval_every', '256',
-         '--early_evals', '', '--n_eval', '8']
-
-
-@pytest.fixture(scope='module')
-def runs(tmp_path_factory):
-    root = tmp_path_factory.mktemp('runs')
-    specs = {'rl_C4': (train_a2c, ['--condition', 'C4']),
-             'rl_C1': (train_a2c, ['--condition', 'C1']),
-             'dagger_C4': (train_supervised, ['--objective', 'dagger', '--condition', 'C4']),
-             'stateful_C1': (train_supervised, ['--objective', 'stateful', '--condition', 'C1']),
-             'stateful_C4': (train_supervised, ['--objective', 'stateful', '--condition', 'C4'])}
-    dirs = {}
-    for name, (module, extra) in specs.items():
-        dirs[name] = root / name
-        dirs[name].mkdir()
-        module.train(module.parse_args(['--cell', 'gru', *extra, *SMALL]), dirs[name])
-    return dirs
+# the tiny runs, `runs`, are trained once per session in conftest.py
 
 
 def test_period_curves_draw(runs):

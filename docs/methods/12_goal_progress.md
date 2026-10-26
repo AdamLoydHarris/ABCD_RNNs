@@ -192,6 +192,31 @@ state; two tasks agree when the circular difference of the phases is below 0.1 o
 ABC/AB behaviour with planted progress cells the phase agrees between the periods (median difference
 below 0.1), and the per-period sheet is unchanged by the shared panel code.
 
+### Example sheets, and the untrained twin's (`--n_show`, `--twin`, 2026-10-23)
+
+For the results page. `--polar-only --n_show N` redraws a sheet with only the N tuned units of largest
+effect and no random rows; `--periods-polar --n_show N` does the same for the cross-task sheet. `--twin`
+draws the untrained twin's own N tuned units of largest effect, chosen by the tag's untrained GLM, with
+its polar maps computed from the twin's recording exactly as the trained net's are: the battery never
+drew the twin's maps (`analyse_pair` skips them). The random rows of the saved v3 and v3a sheets repeat
+a tuned unit in 46 of 78 files (the review of 2026-10-21); these sheets have no random rows.
+
+### Where the tuned units peak (`--peaks`, `plotting.plot_progress_peaks`, 2026-10-23)
+
+The analogue of the thesis's fig. 4.4c, the distribution of the significant goal-progress peaks of 873
+mFC neurons pooled over neurons, tasks and states: there, peaks fill every bin, with a bump near the 60°
+bin of a 90° state, 0.67 of the way to the goal. Here, for every held-out recording with results of the
+tag, the polar maps of the trained net and of its untrained twin are recomputed from the recordings,
+period by period. Each unit the thesis's test calls tuned gives one peak per state: the maximum of its
+smoothed mean map over loops within that state's wedge, as a fraction of the state (`state_peaks`).
+The peaks are pooled over units and states. The mean over loops, rather than each loop, keeps every
+unit at P peaks. Beside them, the test's own 5-bin peak bins. Groups as on the results page, full-maze
+agents and observers and the 15 ABC/AB nets by period, with the clean recordings and the size and
+curriculum runs left out (`peak_group`). The record, `data/results/goal_progress_peaks_<tag>.json`, is
+computed once; the figure `figures/goal_progress/<date>_peaks_<tag>` can be redrawn from it. A step owns
+the interval it begins, so a step's peak sits up to half a step after its own progress value: the
+reward step's peak is near 0.
+
 ## Synthetic checks (`tests/test_goal_progress.py`)
 
 `synthetic.plant_progress` plants cells with a Gaussian bump over one variable, the same on every
@@ -214,7 +239,12 @@ place code. On belief-oracle behaviour over 6 held-out loops × 10 episodes:
 - a progress cell's map agrees across leg lengths and across goal nodes, median r above 0.8, and holds
   across lengths at 0.9 of its split-half ceiling in more than 0.8 of the cells; an elapsed cell's
   holds across lengths in fewer than 0.5, measured 0.91 against 0.21;
-- the population decoder reads the bin from progress cells and not from place cells.
+- the population decoder reads the bin from progress cells and not from place cells;
+- the example sheets keep only the top tuned rows, or the twin's own, their titles name random rows only
+  when there are some, and `--n_show` and `--twin` are refused outside the stages that draw sheets;
+- `state_peaks` finds a planted peak in every state as a fraction of the state, with 4 and with 3
+  states; the page's groups leave out the clean recordings and the size and curriculum runs; the peak
+  figure draws every group, with and without a twin.
 The thresholds and the measured values are in the tests' docstrings.
 
 ## In the code
@@ -228,6 +258,9 @@ figures `figures/goal_progress/`); `plotting.plot_goal_progress`, `plot_progress
 python -m taskspace_rnns.run_goal_progress data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --tag v3
 python -m taskspace_rnns.run_goal_progress --table --tag v3
 python -m taskspace_rnns.run_goal_progress data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --polar-only --tag v3 --out_tag v3a
+python -m taskspace_rnns.run_goal_progress data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --polar-only --tag v3 --out_tag top4 --n_show 4 --twin
+python -m taskspace_rnns.run_goal_progress data/rollouts/rl_C4_lstm_Lnew_s3_bptt64_slip.npz --periods-polar --tag v3 --out_tag top4 --n_show 4
+python -m taskspace_rnns.run_goal_progress --peaks --tag v3
 ```
 
 | argument | what it does |
@@ -241,6 +274,9 @@ python -m taskspace_rnns.run_goal_progress data/rollouts/rl_C1_gru_Lnew_s2_slip.
 | `--polar-only` | recompute the polar maps and redraw the polar sheet for the units the tag's results show: `goal_progress_<stem>[_P<P>]_polar_<out_tag>.npz` |
 | `--periods-polar` | draw the same unit in each task of a mixed-period recording, from the tag's per-period results |
 | `--out_tag` | the tag of the `--polar-only` and `--periods-polar` outputs; default the results tag |
+| `--n_show` | `--polar-only` and `--periods-polar`: only the N tuned units of largest effect, no random rows |
+| `--twin` | `--polar-only`: the untrained twin's own top units, its maps from its own recording: `goal_progress_<stem>[_P<P>]_untrained_polar_<out_tag>.npz` |
+| `--peaks` | where the tuned units peak, trained against the twin, over every result of the tag: `goal_progress_peaks_<out_tag>.json`, computed once, and its figure |
 | `--tag` | the results tag, default v1 |
 
-`--table`, `--polar-only` and `--periods-polar` exclude each other. Results are never overwritten.
+`--table`, `--polar-only`, `--periods-polar` and `--peaks` exclude each other. Results are never overwritten.

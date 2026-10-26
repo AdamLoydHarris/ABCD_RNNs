@@ -75,7 +75,8 @@ See `docs/RNN_LOG.md` for dated results with their numbers. In short, as of 2026
 | `src/taskspace_rnns/run_periods.py` | ABC/AB: one conveyor or two (`analysis/periods.py`; frames on training loops, tests on held-out loops), planted references, figures |
 | `src/taskspace_rnns/run_lag_code.py` | the population lag code of one recording against its untrained twin (`analysis/lag_code.py`: five models, lag units, disentanglement, the layout of each lag block, the belt shift, the pre-registered DSR criterion); by period for C4 |
 | `src/taskspace_rnns/run_size_trends.py` | the ABC/AB battery against hidden size: gate, transfer, model comparison, plane angles, period code, task-structure tuning, event axis, lag code, goal progress, one point per C4 agent (waves 10 and 12) |
-| `src/taskspace_rnns/run_goal_progress.py` | goal-progress cells (`analysis/goal_progress.py`: the thesis's GLM, nested models against elapsed and remaining steps, invariance, the population code, polar maps), against the untrained twin; `--periods-polar`: the same unit's AB and ABC rows for a mixed-period net |
+| `src/taskspace_rnns/run_generalisation.py` | generalisation against the number of training loops, for every cell and regime: late means of known legs, the first return and next-reward accuracy, held-out and on the training loops; steps to plateau, t90 (`evaluate.plateau`); `--rescore` replays a stateful observer's logged tests exactly and adds its accuracy at the first return |
+| `src/taskspace_rnns/run_goal_progress.py` | goal-progress cells (`analysis/goal_progress.py`: the thesis's GLM, nested models against elapsed and remaining steps, invariance, the population code, polar maps), against the untrained twin; `--periods-polar`: the same unit's AB and ABC rows for a mixed-period net; `--polar-only --n_show N`, with `--twin`: the N most tuned units, or the twin's own, without random rows; `--peaks`: where the tuned units peak, trained against the twins |
 | `src/taskspace_rnns/run_rsa.py` | goal-relative codes by RSA in one recording and its untrained twin (`analysis/rsa.py`): no plane fitted, no place removed, every rank from two origins, the planted floor and the verdict; `--table` the verdicts of a tag, `--summary` every net of a tag on one page |
 | `src/taskspace_rnns/v5_adapter.py` | scores RNN units with the LEC repo's V5 anchoring engine, unchanged |
 | `src/taskspace_rnns/plotting.py`, `animate.py` | every figure: the five training kinds from the command line (`--kind curves`, `train_vs_heldout`, `supervised`, `periods`, `pass_rates`) and each analysis figure through its runner; held-out animations |
@@ -89,7 +90,8 @@ See `docs/RNN_LOG.md` for dated results with their numbers. In short, as of 2026
 Outputs (`trained_models/`, `data/`, `figures/`, `sbatch/slurm_outputs/`) are not versioned. Runs
 and figures are never overwritten. Figures go in one subfolder of `figures/` per kind:
 `training_curves/`, `train_vs_heldout/`, `animations/`, `rank_subspaces/`, `supervised_curves/`,
-`connectivity/`, `mechanism/`, `period_curves/`, `pass_rates/`, `mixed_periods/`, `lag_code/`, `goal_progress/`, `size_trends/`, `rsa/`.
+`connectivity/`, `mechanism/`, `period_curves/`, `pass_rates/`, `mixed_periods/`, `lag_code/`, `goal_progress/`, `size_trends/`, `rsa/`,
+`generalisation/`.
 
 ## Environment
 
@@ -147,6 +149,8 @@ python -m taskspace_rnns.run_lag_code --table --tag v1
 python -m taskspace_rnns.run_goal_progress data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --tag v3
 python -m taskspace_rnns.run_goal_progress --table --tag v3
 python -m taskspace_rnns.run_goal_progress data/rollouts/rl_C4_lstm_Lnew_s3_bptt64_slip.npz --periods-polar --tag v3   # one unit in AB and ABC
+python -m taskspace_rnns.run_goal_progress data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --polar-only --tag v3 --out_tag top4v2 --n_show 4 --twin   # the twin's 4 most tuned units
+python -m taskspace_rnns.run_goal_progress --peaks --tag v3   # where the tuned units peak, trained against the twins
 
 # goal-relative codes by RSA against the untrained twin -> data/results/, figures/rsa/
 python -m taskspace_rnns.run_rsa data/rollouts/rl_C1_gru_Lnew_s2_slip.npz --tag v2
@@ -175,6 +179,12 @@ python -m taskspace_rnns.run_periods trained_models/dagger_C4_gru_Lnew_s2_bptt64
 
 # the ABC/AB battery against hidden size, one point per C4 agent -> data/results/, figures/size_trends/
 python -m taskspace_rnns.run_size_trends --tag v2
+
+# generalisation against training loops, every cell and regime -> data/results/, figures/generalisation/
+python -m taskspace_rnns.run_generalisation trained_models/stateful_C1_gru_L35_s2_bptt64 --rescore --tag v1   # a stateful observer's first return
+python -m taskspace_rnns.run_generalisation --table --tag v1
+python -m taskspace_rnns.run_generalisation --figure --tag v1
+python -m taskspace_rnns.run_generalisation --figure --figures abcd --tag v1   # ABCD learning curves, one line per number of training loops
 
 # supervised arms, and their figures -> figures/supervised_curves/; a new run id again, seed 4 here
 python -m taskspace_rnns.train_supervised --objective stateful --condition C1 --cell gru --level 100 --seed 4 --total_steps 4e8 --bptt 64
