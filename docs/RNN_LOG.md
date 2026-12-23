@@ -4103,3 +4103,415 @@ says the twins pass the test as often "outside AB". The "phase" reading gives bo
 of "the mice's cells tile every phase". The table's mid-leg column is labelled as the test's 5 bins. The page is now
 shared with specific people, who see each version as it is published.
 
+
+## 2026-10-26 (evening) — control units after full information: the leaky nets, a planted router, and what the old tests could see
+
+Written 2026-10-27 morning from the results of 2026-10-26 16:54–18:12.
+
+**Question** (Adam, 2026-10-26): "For the ABC-AB nets, i want to see if there is a subset of 'control' neurons that
+set the schema once the net has discovered full information." A colleague's ReLU RNN, trained on ABAB..CDCD loops
+of different lengths, holds the items in a chain of subspaces; the longer loop has extra subspaces in the chain, and
+units coding n, the number of AB repeats, excite them and so route the items the long way. Plan
+`~/.claude/plans/for-the-abc-ab-nets-whimsical-zephyr.md`. Full information is the steps from the third reward on,
+`periods.known_mask(start=3)`.
+
+**Decisions** (widget, 2026-10-26):
+- nets: the 15 of 2026-10-15, the 7 leaky nets that pass both periods, and the 11 size and curriculum nets that do:
+  33, each with its untrained twin;
+- the leaky nets first get the whole existing battery;
+- all four new tests: the chain of subspaces, lap by lap and by third of the leg; a lasting period code and whether
+  it sits on few units, the twin deciding and the rotation share shown beside it; wiring and flows under clamp;
+  swaps and a one-time set;
+- the verdict in tiers: causal in units, causal as a population direction, correlational;
+- stop after a calibration on planted references and report.
+
+**Design review** (a Plan agent, read-only, on the plan). As written, the plan could not tell control from content:
+- a rank only ABC holds has a non-zero mean code, which the goals-removed residual puts in the period column, so a
+  lasting period code is found in a net that holds the period only in its contents;
+- the discriminator is a unit or axis that carries the period but no goal identity;
+- an own-level clamp is not the right disruption control, a switch must beat 'anti', the same push the other way;
+- the old outcome `rule_rates` cannot see a router, which stalls after its switch;
+- a planted router that finds t* itself, and an acting agent, so the reruns get their first synthetic gate.
+
+### The leaky nets
+
+**Recorded** (`sbatch/record_leaky_C4.sh`, 17:18–17:22): `dagger_C4_leaky_{L35,Lnew}_s{2,3}_bptt64`,
+`window_C4_leaky_Lnew_s{2,3}`, `stateful_C4_leaky_Lnew_s3_bptt64`; held-out with `--balance 240`, training loops with
+`--balance 360 --split train`, and both twins. 28 files; every twin gives back the trained cell's h within 0.00024.
+
+**Battery** (`sbatch/leaky_battery.sh`; jobs 3833496–3833499, 17:27–17:52): stage A v2, `--mechanism` v2, `--gating`
+v3, `--event` v3, `--structure` v2, `--structure --ablation` v1. 42 tasks, all EXIT=0. `run_periods` ran the gating
+clamps and the context swap on GRU agents only; both now run on any cell whose state is its activity, so on the
+leaky agents too. The GRU path is unchanged.
+
+Task structure v2, 'goals' design, units tuned at p < 0.05; context swap from reward 3, ABC's P(A next after B):
+
+| net | tuned | twin | intact | top-10 swap | own level | swap − own |
+|---|---|---|---|---|---|---|
+| DAgger leaky 57 loops, s2 / s3 | 0.016 / 0.016 | 0.000 / 0.000 | 0.24 / 0.25 | 0.34 / 0.34 | 0.33 / 0.32 | +0.01 / +0.01 |
+| DAgger leaky 112 loops, s2 / s3 | 0.047 / 0.086 | 0.023 / 0.016 | 0.09 / 0.12 | 0.26 / 0.31 | 0.23 / 0.26 | +0.03 / +0.05 |
+| window leaky s2 / s3 | 0.281 / 0.297 | 0.008 / 0.000 | — | — | — | — |
+| stateful leaky s3 | 0.227 | 0.000 | — | — | — | — |
+
+For comparison, 2026-10-16: 0.12–0.15 tuned in the 112-loop DAgger GRUs and 0.16–0.20 in the GRU observers. The
+other stages are on disk and not yet read.
+
+### A planted router, and the calibration of the old tests
+
+**Built** (in the repo, uncommitted):
+- `synthetic.PlantedRouteCell`: three planes, S0 ('now'), S1, S2, of goal coordinates. Like the nets it is never
+  told the period. It works it out at t*, when the goal it holds in 'now' is reached and is rewarded or not, and
+  writes it once into 8 latch units, 4 per period, which then hold it. At each reward the latch sets the route:
+  'now' takes S1 in ABC and S2 in AB. route='skip': ABC runs its goals through S1 and AB leaves S1 empty, the
+  colleague's extra subspace. route='recency': both periods fill every plane, as the nets do. aligned=False spreads
+  the latch over all units. control='content' drops the latch and routes by whether S1 holds a goal: the period
+  held in the contents alone.
+- `synthetic.PlantedRouteAgent`: the cell with a hand-built head that steps along a shortest path to the node in
+  S0, or, when S0 is empty, to the nearest node not visited since the last reward. `run_periods.route_records`
+  records it acting on all held-out and level-new training loops, 1/6 random moves, as the nets were recorded.
+- `periods.rule_after(record, maze, onset)`: for the first reward after onset, with X the goal just reached, Y the
+  goal before ('back') and Z the next in the loop ('on'), which other goal is reached first within 40 steps, and
+  whether directly, in dist steps. AB's rule goes back, ABC's goes on.
+- `periods.AxisHook`: sets the state's projection on an axis to a value per period at every step from reward 3.
+- `run_periods.py --structure --planted route_recency route_skip route_recency_rotated route_skip_content`.
+- Tests, `tests/test_mixed_periods.py`:
+  - the latch is written at t* in every episode that has one, and holds the period from reward 3: 1.00 and 0.998;
+  - ABC runs through S1 and, when skipping, AB around it;
+  - `rule_after` reads the swapped latch, and not the own-level or anti clamps;
+  - `AxisHook` swaps a latched period where a mirror does not.
+  - 7 new tests; the file, 65 passed in 2 min 41 s.
+
+**Intact routers**, with 1/6 random moves: known legs 0.81–0.82 in both periods; t* in 0.81 of ABC's episodes, the
+rest find C first, as in the nets' 0.67–0.81; after B, back to A 1.00 in AB and 0.02 in ABC.
+
+**The old unit swap sees control units.** The top-10 |β| units clamped to the other period's mean from reward 3,
+against the same units at their own mean, through the unchanged `structure_analysis`
+(`data/results/periods_structure_planted_route_*_v2`). The latch units rank 0–7 by |β| in both aligned routers.
+
+| | ABC P(A next after B): intact, swap, own | swap − own | its n intact → swapped | AB steps B→A | known legs AB, ABC |
+|---|---|---|---|---|---|
+| router, recency, aligned | 0.02, 0.83, 0.02 | +0.81 | 3,872 → 146 | 3.8 → 43.5 | 0.82, 0.81 → 0.34, 0.45 |
+| router, skip, aligned | 0.02, 0.83, 0.03 | +0.81 | 3,872 → 157 | 3.8 → 24.4 | 0.82, 0.81 → 0.37, 0.42 |
+| router, recency, latch spread over all units | 0.02, 0.74, 0.14 | +0.60 | 3,872 → 346 | 3.8 → 18.6 | 0.82, 0.81 → 0.50, 0.30 |
+| router, skip, period in the contents only | 0.02, 0.54, 0.26 | +0.28 | 3,872 → 274 | 3.8 → 38.2 | 0.82, 0.81 → 0.38, 0.39 |
+| 26 GRU and leaky agents, 2026-10-16 to 10-26 | 0.06–0.33, … | −0.04 to +0.12 | kept 0.66–1.00 | +0.0 to +3.1 | small drops |
+
+A router that switches stalls: in ABC it goes back to a goal that is not rewarded, so few rewards at B follow,
+and AB's B→A steps grow. The 2026-10-16 reading of B→A lengthening as disruption was right for the nets, whose
+switch is a tenth of the routers', but the same sign would appear in a router.
+
+**The old population test cannot see a latched code.** `StructureHook('flip')` mirrors the projection at every step.
+On a code the cell keeps, the next step mirrors the kept value back, so the period alternates and the switch is
+lost. On the old measure the routers' sustained-axis flips score 0.07–0.35 and their 5 matched axes 0.09–0.78; no
+router's flip beats all its matched axes. So the 2026-10-16 population result, +0.06 to +0.11 and beyond matched axes only in RL, does not
+exclude a control direction.
+
+**The new outcome, and setting instead of mirroring** (prototype runs, `data/results/control_calibration_2026-10-26`).
+ABC's P(back, directly) after the fourth reward; intact 0.05 in every router; anti = 2·own − other:
+
+| router | top-10 units: swap / own / anti | old period axis set to the other period / own / anti | old axis mirrored | matched axes set |
+|---|---|---|---|---|
+| recency, aligned | 0.87 / 0.05 / 0.05 | 0.87 / 0.05 / 0.05 | 0.13 | 0.21–0.24 |
+| skip, aligned | 0.85 / 0.08 / 0.17 | 0.87 / 0.15 / 0.30 | 0.13 | 0.45–0.55 |
+| recency, spread | 0.67 / 0.08 / 0.07 | 0.87 / 0.05 / 0.05 | 0.13 | 0.08–0.09 |
+| skip, contents only | 0.21 / 0.13 / 0.29 | 0.54 / 0.20 / 0.30 | 0.08 | 0.07–0.25 |
+
+- Setting the projection swaps every latched router fully; ABC's on-directly falls from 0.82 to 0.03, and AB stalls
+  0.74 under recency, or searches under skip, AB directly 0.15–0.35 against 0.82.
+- The contents-only router is half swapped by the same setting. A switch alone is no proof of control; the units or
+  axis must also carry no goal identity.
+- Matched axes are no clean null when the control lies among the top principal axes, as in the skip router, where
+  random axes in that span carry part of the period. The decisive comparison is on one axis: the other period
+  against own and anti.
+- Two controls failed and are dropped: deltas rolled within the set, and deltas with random signs. On an 8-unit
+  latch read as a contrast, some draws switch it fully. 'anti' is kept, unclipped, so that its push matches the swap's.
+- The content router had a growing trace in S1 that switched AB to ABC's route late in episodes; fixed before v2 by
+  routing on clip(2|S1| − 0.5, 0, 1).
+
+**Reading.**
+1. No net has control units of the kind the colleague describes among its most period-tuned units: their swap
+   moves the rule a tenth as much as a router's, GRU and leaky alike.
+2. A population control direction is untested: the only population test so far could not have found one.
+3. The next test is the projection setting along the period axis, with the contents kept and removed, against own,
+   anti and matched axes, read by `rule_after`.
+
+**Next** (Adam, widget, 2026-10-27): that projection test first, on all 33 nets; the rest of the plan after it.
+
+## 2026-10-27 — the period axis set, not mirrored: no control direction in any of the 33 nets
+
+**Request** (Adam, widget, 2026-10-27): after the calibration, the projection test first, on all 33 nets.
+
+**Built.** `run_periods.py --axes` (`control_axes`, `summarise_axes`; figure `plotting.plot_axes_test` with
+`--figure --axes`). Three axes from the training loops' steps from the third reward on: the context swap's sustained
+period axis, ABC's mean minus AB's with input-combination means removed ('whole'); its part outside the span of both
+periods' frame planes; its part inside. Each set from reward 3, at every step, to the other period's mean projection,
+its own, or anti, 2 own − other; 5 axes of its variance in the top 20 principal axes set to the other period's; and the
+whole axis mirrored at every step, as the context swap did. Agents rerun in pairs (`periods.AxisHook`; an LSTM's axes
+in [h | c]); observers driven offline on the recorded oracle walk (`periods.axis_states`; the drive gives back the
+recorded accuracy within 0.0001, the float16 recording). Read by `rule_after` (agents) and `prediction_after` (observers: the next-reward head
+right after the fourth reward). `periods.matched_axes(cov=True)` takes the draws' variances from the covariance, the
+same axes at a few GB instead of 60. Tests: 3 more, `tests/test_mixed_periods.py` (69 in the file).
+
+**Run:** job 3836807, `sbatch/runs_axes_v1.txt`, 34 tasks, 16 GB, all completed, 1.5–4 min and at most 2.7 GB each;
+`data/results/periods_axes_<run>_v1` for the 33 nets and the 4 planted routers; table
+`data/results/periods_axes_summary_v1.json` (`sbatch/read_axes_v1.py`); figure
+`figures/mixed_periods/2026-10-27_0919_axes_v1`.
+
+**Read.** ABC's P(back to the goal before, directly) after the fourth reward, the other period's level minus own:
+
+| | whole axis | outside the planes | inside | AB's P(on, directly), other − own |
+|---|---|---|---|---|
+| 27 agents | median +0.08; −0.01 to +0.26 | +0.07; 0.00 to +0.16 | +0.02; −0.01 to +0.25 | +0.03; −0.20 to +0.17 |
+| 6 observers, P(predicts back) | −0.01 to +0.03 | — | — | — |
+| routers, latch on units or spread | +0.83 | +0.83 | 0.00 | −0.81 |
+| router, latch on units, extra plane | +0.72 | +0.83 | +0.14 | −0.67 |
+| router, period in the contents | +0.34 | 0.00 | +0.37 | −0.67 |
+
+- **No net switches.** None reaches half the routers' rise (+0.41); the largest is +0.26, in the 512-unit RL GRU s3.
+- **What the setting does instead:** ABC's P(on, directly) falls, median −0.15, down to −0.52, while P(back, directly)
+  rises +0.08: the nets lose ABC's rule without taking AB's. AB, set to ABC's level, keeps its rule.
+- **Small direction-specific nudges in 9 GRU agents:** a rise of +0.12 to +0.26, beyond all 5 matched axes, with anti
+  within 0.1 of own. In 5 DAgger GRUs (57-loop s3, both 256-unit and both 512-unit nets) most of it comes from the
+  part outside the planes (+0.03 to +0.16). In 4 RL GRUs (s3, both 256-unit, the 512-unit s3) it comes from the part
+  inside, the conveyor's planes (up to +0.25). None in the leaky nets, the LSTMs or the observers.
+- The period axis lies 0.32–1.00 outside the planes in the agents; the routers' 0.99 (latch), 0.49 (extra plane) and
+  0.01 (contents only) are by construction.
+
+**Reading, tiered as Adam asked:**
+- Tier 1, causal in units: no. The old unit swap sees aligned control units (+0.81 in the routers) and finds none in
+  the GRU and leaky agents (−0.04 to +0.12, 2026-10-26).
+- Tier 2, a causal population direction: no. The period's mean direction, set to the other period's level, moves no
+  net a third of the way a latched router moves; outside the planes at most +0.16.
+- Where the setting moves behaviour, it disrupts ABC's rule and leaves AB's alone; in RL its direction-specific part
+  sits in the conveyor's planes. That is the reading the period is held in the conveyor's contents (R3), as stage A's
+  superposition of AB in ABC's planes and the 10-step fade of the event axis suggested. The colleague's mechanism,
+  units that set the route through an extra subspace, is not what these nets learned.
+- Not yet run, from the plan: tier 3 (a lasting period code beyond the twin, goal-free units), the chain of subspaces
+  lap by lap and by third, and the flows under clamp.
+
+## 2026-10-27 (late morning) — the rest of the control tests: units, a lasting code, the chain, the flows
+
+**Request** (Adam, widget, 2026-10-27): after the projection test, finish step 3, then write up; the results page
+after step 3.
+
+**Built** (`run_periods.py --control`, `control_stage`, `summarise_control`; figure `plotting.plot_control_stage`):
+- `periods.goal_gain`: per unit, the held-out R² the goals ahead add to the period and the third of the leg, the
+  task-structure GLM's 'goals' design against its 'poster' design. The planted latch units gain 0.0026; every other
+  unit of the router a median 0.36. A unit counts as goal-free below 0.01.
+- Candidate control units: tuned in the 'goals' design (p < 0.05), the same sign in every bin of legs, goal-free.
+- Concentration: the top 5% of units' share of the squared period coefficients, trained, twin, random direction.
+- `periods.residual_period`: the period decoded from the steps from the third reward on, once the input-combination
+  means and the goals ahead are out, whole and its parts inside and outside the planes; trained and twin.
+- `periods.axis_course`: the period axis around t*.
+- `periods.chain_decoding`: stage A's rank decoders read every held-out step from reward 3, by bin of legs and third
+  of the leg, both directions; trained and twin.
+- `periods.edited_flows` with `CONTROL_FLOWS` (FLOWS plus now←next+1, AB's route in the router): the flows at
+  held-out reward steps with the previous state's period axis or the candidates set to the other period's level, own
+  or anti.
+- Swaps with `rule_after`: the candidates and the top 10 by |t| set to the other period's mean, own and anti, against
+  3 matched sets and the most plane-loaded units.
+- Tests: 5 more on the router (`tests/test_mixed_periods.py`, 74 in the file).
+
+**Run:** job 3836954, `sbatch/runs_control_v1.txt`, 34 tasks, all completed, at most 7 min and 6.3 GB each;
+`data/results/periods_control_<run>_v1`; table `periods_control_summary_v1.json` (`sbatch/read_control_v1.py`);
+figure `figures/mixed_periods/2026-10-27_1019_control_v1` (the 10:17 version drew the observers' flows, whose maze frames
+are ill-conditioned; superseded).
+
+**The routers through the same stage** (the gate):
+
+| router | candidates | candidates swapped: other / own / anti, ABC back directly | top 5% share | lasting, whole / outside | flows' switch |
+|---|---|---|---|---|---|
+| latch on units | 8 | 0.87 / 0.05 / 0.05 | 0.74 | 1.00 / 1.00 | 1.00 |
+| latch on units, extra plane | 10 | 0.87 / 0.05 / 0.05 | 0.14 | 1.00 / 1.00 | 1.00 |
+| latch spread | 3 | 0.07 / 0.05 / 0.05 | 0.13 | 1.00 / 1.00 | 1.00 |
+| period in the contents | 2 | 0.05 / 0.05 / 0.05 | 0.14 | 1.00 / 0.70 | 0.46 |
+
+Only the candidates' swap tells unit control from the rest; a lasting code once the contents are out is found in all
+four, as the design review warned; the flows switch only partly with the period in the contents.
+
+**The 33 nets:**
+
+| test | nets | routers |
+|---|---|---|
+| candidate control units | 0–9 per net; at least one in 17 of 33 | 2–10 |
+| their swap, other − own | −0.02 to +0.02 in the 15 agents with candidates; anti − own −0.02 to +0.01 | +0.82 aligned |
+| top 10 by \|t\| swapped, other − own, new outcome | −0.02 to +0.09 | +0.82 aligned |
+| top 5% share of the squared coefficients | 0.19–0.36, twin 0.18–0.26, random 0.26–0.28; above the twin in 32 of 33 | 0.74 aligned; 0.13–0.14 otherwise |
+| period decoded, contents out: agents | 0.57–0.93, twin 0.45–0.56; outside the planes 0.56–0.93 | 1.00 |
+| the same, observers | 0.80–0.99, twin 0.41–0.45 | — |
+| flows at ABC's reward steps | AB's now←next exceeds ABC's by 0.04–0.36; setting the axis to AB's level closes 0.05–0.39 of it (13 agents with a gap of at least 0.1); now←next+1 −0.13 to +0.14 in both periods | switch 1.00 latched, 0.46 contents |
+
+- **The axis around t*:** in ABC's episodes the DAgger GRUs and LSTMs step a quarter to a half of the way at t* (+0.24
+  to +0.57) and reach ABC's level within 10 steps; RL GRUs and the observers do not step (−0.10 to +0.18) and rise
+  over the next 30 steps, as C is found. The routers step the whole way at t*, the contents router too, since its S1
+  fills there. The leaky DAgger nets' axes are small and their courses noisy (+0.52 to +1.01 at t*).
+- **The chain**, ABC's decoders on AB's held-out steps, legs 6–11, early / mid / late third, all 33 nets:
+  - ABC's next+1 reads AB's goal just reached 0.51–0.90 / 0.71–1.00 / 0.64–1.00, against 0.53–0.99 / 0.51–0.88 /
+    0.26–0.72 in the twins, where the input trace fades: the nets hold it to the leg's end.
+  - ABC's 'next', the stage the colleague's skip would leave empty, reads AB's 'now' 0.45–0.78 / 0.26–0.73 /
+    0.08–0.61, against the twins' 0.35–0.77 / 0.16–0.43 / 0.01–0.09; late in the leg it also reads AB's goal just
+    reached, 0.09–0.76 against 0.27–0.61. The skip router reads nothing there (0.00); the recency router AB's 'now'
+    throughout (1.00).
+
+**Reading, in Adam's tiers:**
+- Tier 1, causal in units: no. Every net's goal-free candidates, swapped, do nothing beyond own and anti.
+- Tier 2, causal as a direction: no. Setting the period axis switches neither the rule (the projection test) nor the
+  reward-step flows; it closes at most two fifths of the gap between AB's and ABC's flows.
+- Tier 3, correlational: yes, in all 33 nets. A period code lasts from the third reward on once inputs and contents
+  are out, beyond the twin, mostly outside the planes, spread over units rather than concentrated.
+- AB's goals sit in ABC's conveyor by recency: its goal just reached in ABC's next+1, its current goal in 'now' and,
+  beyond the twin mid- and late-leg, in 'next'. ABC's middle stage is used in AB, not skipped.
+- So the period is known and kept, but nothing in these nets acts as a switch that routes the goals. The lasting code
+  is what one would see if the period were held in the conveyor's contents and their mean codes, which the routers
+  show is enough to produce it.
+
+**Page** (Adam: after step 3). Version 12 of "ABCD RNN results", https://claude.ai/artifact/6Lyw4m2XXEy3wN1CXajfTh, 2026-10-27:
+a "Control units" section after ABC/AB, with the router's calibration table, `2026-10-27_0919_axes_v1` and
+`2026-10-27_1019_control_v1` at 2,000 px, the tiered table and five readings; a summary row; a "Not established" item; the
+masthead dates and the footer's commit, `7df3038`, updated.
+
+## 2026-10-28 — is next+2 written by the input at a reward? The reward step's input edited, in 18 nets and their twins
+
+**Request** (Adam, 2026-10-27/28): "one of the claims so far is that in the ABCD networks, the next+2 subsace is
+written into directly by the input at reward locations. is a good test of this *not inputting a location* at seing the
+effect of the reps in next+2, and so on? we could dissociate it right, if reward is the control signal that moves
+activity along the conveyor, then dropping rewards should keep activity in their current positions in WM. if location
+is being into directly from the input to n+2 with no direct wrap-around from now, then not inputting a location with
+the reward should leave next+2 empty?" Widget: the two edits asked for, plus a swapped place, the place and move
+blanked, and a fake reward at a hold step; all 18 full-maze nets with their untrained twins; planes and behaviour.
+
+**Built** (methods 09, "Dissecting the reward step's input"):
+- `evaluate.run_episodes(..., input_hook=)` and `lesions.paired_run(..., input_hook=)`. `None` and an identity hook
+  repeat the run bit for bit.
+- `analysis/reward_inputs.py`:
+  - The edits are at $t_n$, the step whose input carries the nth reward: `no_reward`, `no_place`,
+    `no_place_move`, and `other_place` (F, a node outside the loop's goals).
+  - The controls are at the hold step after it, a node outside the loop's goals with place H: `fake_reward`,
+    `hold_no_place`, `hold_no_place_move` and `hold_other_place`.
+  - Offline, the edited inputs are driven through the cell from zeros. Per-rank all-unit logistic decoders, fitted
+    on the intact recording (place means removed, 10 folds of loops), read the mid third of the four legs after the
+    edit.
+  - The closed-loop hook and the behavioural readout; for the observers, their next-reward head.
+- `run_reward_inputs.py` (with `--table` and `--figure`), `plotting.plot_reward_inputs`, and
+  `tests/test_reward_inputs.py` (7 tests).
+
+**Gate** (planted conveyor and a planted acting agent; methods 09 has the table):
+- A write from the place loses X from the back ranks under `no_place` (0.06) and carries F down them under
+  `other_place` (0.81–0.93).
+- A carry keeps X at its intact level (0.75–0.82) from offset 1 on. At offset 0 the decoders read the edited input's
+  own trace.
+- `no_reward` leaves next and next+1 one rank behind (0.84–0.98). `fake_reward` moves them one ahead and, in the
+  write cell, writes H (0.87).
+- In closed loop the acting agent goes to F on the offset-3 leg (0.87, intact 0.17).
+- Quick suite: 254 passed, 53 deselected, in 14 min.
+
+**Run:**
+- **Jobs.** 3851931 (12 agents) and 3851943 (6 observers), from `sbatch/runs_reward_inputs_v1.txt`, all EXIT=0;
+  6–23 min and at most 3.0 GB each.
+- **Gate.** The unedited drives give back every recording, nets and twins: max |diff| 0.00024.
+- **Edits per mode.** At the reward step, 2,415–2,416 (the 5th, 9th, 13th and 17th rewards of each episode); at the
+  hold step, 1,337–1,598 (the legs that pass a node outside the loop). In closed loop, 604 episodes, 332–444 of them
+  with a hold step.
+- **Outputs.** `data/results/reward_inputs_<run>_v1.{npz,json}`; figures
+  `figures/reward_inputs/2026-10-28_1115_reward_inputs_v1_{planes,behaviour,head}`. The 11:12 version's behaviour
+  and head legends listed every net's cells; it is superseded.
+- **Per-net tables:** `python -m taskspace_rnns.run_reward_inputs --table --tag v1`.
+
+**Where to read X.**
+- Offline, the recorded path heads on to X whatever the edit, so 'now' at offset 3 is read partly from the path: the
+  twins decode it at 0.44–0.57 under every edit.
+- Offset 0 reads the edited input's own trace: the twins lose next+2 there too (0.79–0.99 → 0.06–0.28).
+- So the stored X is read at offsets 1 and 2, in next+1 and next.
+
+**Planes** (offsets 1–2; ranges over nets; in brackets, the same steps of the intact drive):
+
+| | observers (6) | DAgger GRU (2) | DAgger leaky (1) | RL (9) | twins (18) | planted write / carry |
+|---|---|---|---|---|---|---|
+| X, intact | 0.86–0.99 | 0.96–0.98 | 0.94 | 0.47–0.81 | 0.23–0.33 | 0.93 / 0.79 |
+| X, `no_place` | 0.11–0.29 | 0.32–0.56 | 0.78 | 0.36–0.60 | 0.18–0.25 | 0.06 / 0.79 |
+| share of X lost | 0.70–0.89 | 0.42–0.67 | 0.17 | 0.18–0.35 | 0.13–0.39 | 0.94 / 0.00 |
+| X, `no_place_move` | — | 0.24–0.49 | 0.75 | 0.35–0.53 | 0.21–0.27 | |
+| X, `other_place` | 0.01–0.08 | 0.08–0.13 | 0.47 | 0.31–0.41 | 0.17–0.24 | 0.00 / 0.78 |
+| F, `other_place` | 0.45–0.85 (0.00–0.01) | 0.50–0.62 (0.00) | 0.10 (0.01) | 0.10–0.12 (0.02–0.06) | 0.09–0.15 (0.07–0.10) | 0.92 / 0.04 |
+| X, hold edits, change | −0.01 to 0.00 | 0.00 | −0.05 to −0.01 | −0.08 to 0.00 | −0.08 to 0.00 | ≤ 0.02 |
+| `no_reward`: one rank behind, next to next+2 | 0.79–0.96 (0.00–0.05) | 0.91 (0.01) | 0.83 (0.02) | 0.40–0.69 (0.04–0.10) | 0.14–0.31 (0.07–0.10) | 0.84–0.98 (next, next+1) |
+| `fake_reward`: one rank ahead, next and next+1 | 0.65–0.92 (0.00–0.06) | 0.80–0.89 (0.00–0.01) | 0.80 (0.01) | 0.40–0.53 (0.06–0.15) | 0.23–0.45 (0.20–0.28) | |
+| `fake_reward`: H | 0.61–0.91 (0.00–0.01) | 0.65–0.68 (0.00–0.01) | 0.86 (0.03) | 0.37–0.45 (0.06–0.13) | 0.22–0.38 (0.18–0.28) | |
+
+**Behaviour, agents in closed loop** (edit at the 5th reward, 604 episodes, each paired with the intact run; legs on
+a shortest path, edited minus intact; in brackets, intact):
+
+| | DAgger GRU (2) | DAgger leaky (1) | RL (9) | planted acting agent |
+|---|---|---|---|---|
+| `no_reward`: legs at offsets 0–3 | −0.53 to −0.67 | −0.57 to −0.62 | −0.15 to −0.51 | −0.85 at offset 0 |
+| … at offsets 4–5 | −0.02 to +0.01 | −0.18, −0.08 | −0.16 to 0.00 | |
+| … X the next goal reached | 0.41–0.47 (0.06–0.07) | 0.37 (0.05) | 0.09–0.14 (0.02–0.06) | 0.63 (0.00) |
+| … rewards from the edit on | −13.0 to −13.4 (of 61) | −11.8 (of 59) | −2.2 to −5.1 (of 42–56) | |
+| `no_place`: offset 3 | −0.22, −0.37 | −0.09 | −0.04 to −0.14 | −0.80 |
+| `no_place_move`: offset 3 | −0.25, −0.44 | −0.07 | −0.05 to −0.19 | |
+| `other_place`: offset 3 | −0.47, −0.50 | −0.26 | −0.09 to −0.25 | −0.77 |
+| … F reached before X on that leg | 0.72–0.75 (0.15–0.16) | 0.41 (0.19) | 0.32–0.48 (0.17–0.26) | 0.87 (0.17) |
+| `fake_reward`: C reached before B | 0.73–0.75 (0.11–0.13) | 0.69 (0.14) | 0.38–0.56 (0.17–0.32) | 0.94 (0.07) |
+| hold edits: legs at offsets 1–3, largest change | 0.02 | 0.03 | 0.02–0.05 | |
+| place edits, offset 0 (the first move reads a wrong 'now') | −0.07 to −0.25 | −0.19 to −0.33 | −0.07 to −0.34 | |
+
+Offsets 1–2 change by at most 0.05 under the place edits in every agent.
+
+**Observers, the next-reward head** (the oracle's walk, so offline is their closed loop):
+
+| | stateful (3) | window (3) |
+|---|---|---|
+| intact, at offset 3 | 1.00 | 0.98 |
+| `no_place`: offset 3, change | −0.36 to −0.67 | −0.51 to −0.75 |
+| `other_place`: offset 3, change | −0.67 to −0.84 | −0.93 to −0.96 |
+| … P(F) predicted at offset 3 | 0.40–0.76 | 0.89–0.91 |
+| `no_reward`: offsets 0–3, change | −0.76 to −0.85 | −0.83 to −0.86 |
+| `fake_reward`: offsets 1–3, change | −0.22 to −0.30 | −0.25 to −0.50 |
+| hold edits | 0.00 | 0.00 |
+
+**Reading:**
+1. **The reward bit moves the conveyor, in all 18 nets.**
+   - Without it the conveyor stays put: next to next+2 hold the goal one rank back (0.40–0.96, intact 0.00–0.10;
+     twins 0.14–0.31).
+   - A reward bit at a step between rewards moves it one rank on, and writes the place there into next+2: H follows
+     down the ranks at 0.37–0.91, against 0.00–0.13. The agents then skip their goal for the one after it (C before B
+     0.38–0.75, intact 0.11–0.32).
+   - A blanked or swapped place between rewards changes nothing downstream (≤ 0.08 in the planes, ≤ 0.05 in
+     behaviour). Nothing is written without a reward.
+2. **next+2 is written at each reward, not wrapped round from 'now', in all 18.**
+   - After a dropped reward the agents fail for one lap, then recover (offsets 0–3 −0.15 to −0.67; offsets 4–5
+     −0.18 to +0.01).
+   - A conveyor refilled by a write at each reward flushes the lag in one lap. A carried one would stay one rank
+     behind for good: each goal would be found already in 'now'.
+   - The planes agree. After a dropped reward, the 'behind' readings give way to the intact labels rank by rank over
+     offsets 0–3, as each later reward writes its place: planes figure, row f.
+3. **Where the written location comes from depends on the arm.** "Not inputting a location with the reward leaves
+   next+2 empty" holds in the observers and the DAgger GRUs, and only partly in the RL nets.
+   - **Observers (6) and DAgger GRUs (2).**
+     - Blanking the place leaves X in next+1 and next at 0.11–0.56 (intact 0.86–0.99; 42–89% lost).
+     - A swapped place takes X's slot (F 0.45–0.85, X 0.01–0.13), and the nets use it. The observers predict the next
+       reward at F when X's turn comes (0.40–0.91). The DAgger GRUs go to F before X (0.72–0.75, intact 0.15–0.16).
+   - **RL (9) and the DAgger leaky net.**
+     - Blanking the place costs only 17–35% of X. A swapped place enters weakly (F 0.10–0.12, intact 0.01–0.06), and
+       X keeps 0.31–0.47.
+     - In behaviour the leg to X loses 0.04–0.14 with the place blanked and 0.09–0.26 with it swapped. F is reached
+       before X in 0.32–0.48 of episodes, against 0.17–0.26.
+     - So next+2 is not left empty: most of the location written at the reward comes from elsewhere in the state.
+       Blanking the move as well adds little (X 0.35–0.53 against 0.36–0.60).
+     - The fake reward writes H as strongly in the leaky DAgger net (0.86) as in the DAgger GRUs (0.65–0.68), and
+       less strongly in RL (0.37–0.45). Its write needs the reward, but takes the location mostly from elsewhere.
+   - **What else carries the location is open.**
+     - The step before the reward already says where the agent will arrive: the corridor into X, and the heading.
+     - 'now' holds X up to the reward.
+
+     A next test: blank that approach step as well.
+4. **The twins.**
+   - When the place is blanked, the untrained twins lose next+2 at offset 0 (0.79–0.99 → 0.06–0.28): a passive trace
+     of the input.
+   - That trace hardly reaches next+1 or next (X 0.23–0.33; a swapped place adds 0.01–0.07).
+   - A dropped or fake reward moves the twins' ranks only slightly (+0.01 to +0.23, against +0.25 to +0.96 in the
+     nets).
+   - What training adds is the gated shift, and the carrying down the ranks of whatever was written.
+5. **Working model, step 3,** becomes: next+2 is written at each reward with the current location, gated by the
+   reward bit, and not wrapped round from 'now'. The location comes mostly from the place input in the observers and
+   the DAgger GRUs, and only partly in the RL nets and the leaky DAgger net, where it survives a blanked place.
