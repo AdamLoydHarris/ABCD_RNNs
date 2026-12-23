@@ -19,3 +19,6 @@ goal_planning_eckert/**/*Zone.Identifier
 
 # papers (publisher PDFs) stay out of the repo
 /*.pdf
+
+# the full README before the 2026-12-23 cleanup (dated results, every command), kept locally for reference
+/README_reference.md
