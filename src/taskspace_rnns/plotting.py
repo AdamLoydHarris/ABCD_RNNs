@@ -3746,6 +3746,207 @@ def plot_rsa_summary(results, title='', clip=(-1.0, 1.6)):
                  f'held-out loop halves, no plane, no place removed (1 vector, 0 none, -1 goal plus origin)', fontsize=8)
     return fig
 
+# ── reward-step input edits (run_reward_inputs.py) ────────────────────────────
+RI_GROUPS = {('rl', 'C1'): 'RL, C1', ('rl', 'C2'): 'RL, C2 (goal index)', ('dagger', 'C1'): 'DAgger, C1',
+             ('stateful', 'C1'): 'stateful observer, C1', ('window', 'C1'): 'window observer, C1'}
+RI_SEEDS = {'s2': 'o', 's3': 's'}
+
+
+def ri_curves(ax, nets, curve, x, ls='-', twin=True):
+    """Each net's curve(res, who) -> (3, len(x)) mean, low, high, coloured by cell (marker: seed); its
+    untrained twin in grey with open markers"""
+    for i, (run, res) in enumerate(nets.items()):
+        seed = next(p for p in run.split('_') if p in RI_SEEDS)
+        for who in ('net', 'twin') if twin else ('net',):
+            v = curve(res, who)
+            if v is None:
+                continue
+            color = CELL_COLORS[str(res['cell'])] if who == 'net' else NEUTRAL['reference']
+            xs = np.asarray(x, dtype=float) + 0.04 * (i - (len(nets) - 1) / 2)
+            ax.errorbar(xs, v[0], yerr=np.abs(v[1:] - v[0]), color=color, ls=ls, marker=RI_SEEDS[seed], ms=3,
+                        lw=0.9 if who == 'net' else 0.6, elinewidth=0.5, capsize=0,
+                        mfc=color if who == 'net' else 'white', zorder=3 if who == 'net' else 2)
+
+
+def plot_reward_inputs(results, title='Reward-step input edits'):
+    """
+    The reward step's input edited (run_reward_inputs.py), a column per kind of net; nets coloured by
+    cell (marker: seed), their untrained twins grey with open markers, bars 95% bootstrap intervals
+    over episodes. Offset: the leg after the edited reward (0 = the leg it starts). The diagonal is the
+    rank where X, the goal just reached and next+2 after the shift, sits at each offset: next+2 at 0,
+    next+1 at 1, next at 2, 'now' at 3. Returns {'planes', 'behaviour' (agents), 'head' (observers)}.
+    planes, decoders fitted on each net's intact recording reading its edited drive:
+      a-c  no_place, no_place_move, other_place at the reward step: X on the diagonal, edited minus
+           intact (a write from the place input loses X, a carry keeps it: 0)
+      d    other_place: F on the diagonal, edited and intact (a write puts F there)
+      e    the place edits at the hold step: X, edited minus intact (nothing is written there: 0)
+      f    no_reward: P(decoded = the goal one rank behind, as with no shift), mean over next to next+2
+           (solid), and the intact label (dashed). 'now' is left out of f and g: offline, the recorded path
+           heads on to the intact goal, and 'now' is read partly from the path
+      g    fake_reward at the hold step: one rank ahead, mean over next and next+1 (solid), and H on the
+           diagonal (dashed: written into next+2 by the place)
+    behaviour, agents in closed loop (edit at the 5th reward, each mode paired with the intact run):
+      the change in legs on a shortest path at offsets 0-5, a row per mode; the last row: F before X on
+      the offset-3 leg (other_place), X the next goal reached (no_reward) and C before B (fake_reward),
+      intact (open) against edited (filled)
+    head, observers: P(the next-reward head predicts the intact next reward) at the reward steps of
+      offsets 0-3, edited minus intact, a row per mode; the last row P(F) at offset 3 (other_place)
+    """
+    from taskspace_rnns.analysis import reward_inputs as RI
+    setup_style()
+    groups = {g: {r: v for r, v in results.items() if (str(v['objective']), str(v['condition'])) == g} for g in RI_GROUPS}
+    groups = {g: nets for g, nets in groups.items() if nets}
+    stats = {}
+
+    def summary(res, who, mode, kind, head=False):
+        key = (id(res), who, mode, kind, head)
+        if key not in stats:
+            m = res[who].get(mode)
+            stats[key] = None if m is None else RI.summarise(m[('head_' if head else '') + kind], head=head)
+        return stats[key]
+
+    def delta(name, mode, head=False, ranks=None):
+        def curve(res, who):
+            a, b = summary(res, who, mode, 'edited', head), summary(res, who, mode, 'intact', head)
+            if a is None or (head and who == 'twin'):
+                return None
+            return a[name] - b[name][0] if ranks is None else a[name][..., ranks].mean(-1) - b[name][0][..., ranks].mean(-1)
+        return curve
+
+    def level(name, mode, ranks=None, head=False):
+        def curve(res, who):
+            a = summary(res, who, mode, 'edited', head)
+            if a is None or (head and who == 'twin'):
+                return None
+            return a[name] if ranks is None else a[name][..., ranks].mean(-1)
+        return curve
+
+    offsets = range(4)
+    intact = lambda name, mode, ranks=None: lambda res, who: (None if res[who].get(mode) is None else
+        summary(res, who, mode, 'intact')[name] if ranks is None else summary(res, who, mode, 'intact')[name][..., ranks].mean(-1))
+    rows = [('no_place', 'a  no_place at the reward step: X on the diagonal, edited - intact', [(delta('X', 'no_place'), '-')], 'change'),
+            ('no_place_move', 'b  no_place_move: X, edited - intact', [(delta('X', 'no_place_move'), '-')], 'change'),
+            ('other_place', 'c  other_place: X, edited - intact', [(delta('X', 'other_place'), '-')], 'change'),
+            ('other_place', 'd  other_place: F on the diagonal, edited (solid) and intact (dotted)',
+             [(level('F', 'other_place'), '-'), (intact('F', 'other_place'), ':')], 'P'),
+            ('hold edits', 'e  hold_no_place (solid), hold_other_place (dashed): X, edited - intact',
+             [(delta('X', 'hold_no_place'), '-'), (delta('X', 'hold_other_place'), '--')], 'change'),
+            ('no_reward', 'f  no_reward: the goal one rank behind (solid), the intact label (dashed), next to next+2',
+             [(level('behind', 'no_reward', [1, 2, 3]), '-'), (level('intact', 'no_reward', [1, 2, 3]), '--')], 'P'),
+            ('fake_reward', 'g  fake_reward: one rank ahead, next and next+1 (solid); H on the diagonal (dashed)',
+             [(level('ahead', 'fake_reward', [1, 2]), '-'), (level('H', 'fake_reward'), '--')], 'P')]
+    figs = {}
+    width = 2.3 * len(groups) + 0.9
+    fig, axes = plt.subplots(len(rows), len(groups), figsize=(width, 1.45 * len(rows) + 0.9), squeeze=False)
+    for j, (g, nets) in enumerate(groups.items()):
+        for i, (name, label, curves, kind) in enumerate(rows):
+            ax = axes[i, j]
+            for curve, ls in curves:
+                ri_curves(ax, nets, curve, offsets, ls)
+            ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
+            ax.set_xticks(offsets)
+            ax.set_ylim((-1.05, 0.35) if kind == 'change' else (-0.05, 1.05))
+            if i == 0:
+                ax.set_title(RI_GROUPS[g], fontsize=7.5, pad=16)
+            if j == 0:
+                ax.set_ylabel(name + ('\nchange' if kind == 'change' else '\nP(decoded)'), fontsize=6.5)
+            if i == len(rows) - 1:
+                ax.set_xlabel('offset (legs after the edit)')
+    for i, (_, label, _, _) in enumerate(rows):
+        axes[i, 0].annotate(label, (0, 1.06), xycoords='axes fraction', fontsize=6.5, ha='left', va='bottom')
+    fig.legend(handles=ri_handles(results), loc='lower center', ncol=8, frameon=False, fontsize=6.5)
+    fig.suptitle(f'{title}: planes, offline (decoders fitted on the intact recording)', fontsize=8)
+    fig.subplots_adjust(left=0.8 / width, right=0.99, top=1 - 0.8 / (1.45 * len(rows) + 0.9), bottom=0.07,
+                        wspace=0.28, hspace=0.85)
+    figs['planes'] = fig
+
+    agents = {g: nets for g, nets in groups.items() if g[0] in ('rl', 'dagger')}
+    modes = [m for m in RI.MODES if any(m in res['behaviour'] for nets in agents.values() for res in nets.values())]
+    if agents:
+        width = 2.6 * len(agents) + 0.9
+        fig, axes = plt.subplots(len(modes) + 1, len(agents), figsize=(width, 1.3 * (len(modes) + 1) + 0.9), squeeze=False)
+        for j, (g, nets) in enumerate(agents.items()):
+            for i, mode in enumerate(modes):
+                ax = axes[i, j]
+                ri_curves(ax, nets, lambda res, who, mode=mode: None if who == 'twin' or mode not in res['behaviour']
+                          else res['behaviour'][mode]['offsets'][:, :3].T, range(6), twin=False)
+                ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
+                ax.set_ylim(-1.05, 0.25)
+                ax.set_xticks(range(6))
+                if j == 0:
+                    ax.set_ylabel(f'{mode}\nchange', fontsize=6.5)
+                if i == 0:
+                    ax.set_title(f'{RI_GROUPS[g]}: legs on a shortest path', fontsize=7.5)
+            ax = axes[-1, j]
+            specials = (('other_place', 'F_before_X', 'F before X'), ('no_reward', 'first', 'X next'),
+                        ('fake_reward', 'C_before_B', 'C before B'))
+            for k, (mode, key, label) in enumerate(specials):
+                for n, (run, res) in enumerate(nets.items()):
+                    b = res['behaviour'].get(mode)
+                    if b is None:
+                        continue
+                    get = (lambda v: np.mean(v == 3)) if key == 'first' else np.nanmean
+                    x = k + 0.12 * (n - (len(nets) - 1) / 2)
+                    color = CELL_COLORS[str(res['cell'])]
+                    seed = next(p for p in run.split('_') if p in RI_SEEDS)
+                    ax.plot([x, x], [get(b[f'{key}_intact']), get(b[f'{key}_edited'])], color=color, lw=0.7)
+                    ax.plot(x, get(b[f'{key}_intact']), marker=RI_SEEDS[seed], color=color, mfc='white', ms=3.5, ls='')
+                    ax.plot(x, get(b[f'{key}_edited']), marker=RI_SEEDS[seed], color=color, ms=3.5, ls='')
+            ax.set_xticks(range(len(specials)), [s[2] for s in specials], fontsize=6.5)
+            ax.set_xlim(-0.5, len(specials) - 0.5)
+            ax.set_ylim(-0.03, 1.03)
+            if j == 0:
+                ax.set_ylabel('P, intact (open)\nedited (filled)', fontsize=6.5)
+            axes[-2, j].set_xlabel('offset (legs after the edit)')
+        fig.legend(handles=ri_handles({r: v for nets in agents.values() for r, v in nets.items()}, twin=False),
+                   loc='lower center', ncol=8, frameon=False, fontsize=6.5)
+        fig.suptitle(f'{title}: behaviour, agents in closed loop (edit at the 5th reward)', fontsize=8)
+        fig.subplots_adjust(left=0.8 / width, right=0.99, top=0.94, bottom=0.07, wspace=0.28, hspace=0.6)
+        figs['behaviour'] = fig
+
+    observers = {g: nets for g, nets in groups.items() if g[0] in ('stateful', 'window')}
+    if observers:
+        head_modes = [m for m in RI.MODES if m not in RI.MOVE_MODES]
+        width = 2.6 * len(observers) + 0.9
+        fig, axes = plt.subplots(len(head_modes) + 1, len(observers), figsize=(width, 1.3 * (len(head_modes) + 1) + 0.9),
+                                 squeeze=False)
+        for j, (g, nets) in enumerate(observers.items()):
+            for i, mode in enumerate(head_modes):
+                ax = axes[i, j]
+                ri_curves(ax, nets, delta('intact', mode, head=True), offsets, twin=False)
+                ax.axhline(0, color=NEUTRAL['ceiling'], lw=0.5)
+                ax.set_ylim(-1.05, 0.25)
+                ax.set_xticks(offsets)
+                if j == 0:
+                    ax.set_ylabel(f'{mode}\nchange', fontsize=6.5)
+                if i == 0:
+                    ax.set_title(f'{RI_GROUPS[g]}: next reward predicted', fontsize=7.5)
+            ax = axes[-1, j]
+            ri_curves(ax, nets, level('F', 'other_place', head=True), offsets, twin=False)
+            ri_curves(ax, nets, lambda res, who: None if who == 'twin' else summary(res, 'net', 'other_place', 'intact', True)['F'],
+                      offsets, ls=':', twin=False)
+            ax.set_ylim(-0.03, 1.03)
+            ax.set_xticks(offsets)
+            ax.set_xlabel('offset (reward steps after the edit)')
+            if j == 0:
+                ax.set_ylabel('other_place: P(F)\nedited, intact (dotted)', fontsize=6.5)
+        fig.legend(handles=ri_handles({r: v for nets in observers.values() for r, v in nets.items()}, twin=False),
+                   loc='lower center', ncol=8, frameon=False, fontsize=6.5)
+        fig.suptitle(f'{title}: observers, the next reward predicted after each edit', fontsize=8)
+        fig.subplots_adjust(left=0.9 / width, right=0.99, top=0.94, bottom=0.07, wspace=0.3, hspace=0.6)
+        figs['head'] = fig
+    return figs
+
+
+def ri_handles(results, twin=True):
+    cells = sorted({str(v['cell']) for v in results.values()}, key=list(CELL_COLORS).index)
+    handles = [plt.Line2D([], [], color=CELL_COLORS[c], lw=0.9, label=c if c == 'leaky' else c.upper()) for c in cells]
+    handles += [plt.Line2D([], [], color=NEUTRAL['agent'], marker=m, ls='', ms=3.5, label=f'seed {s[1]}') for s, m in RI_SEEDS.items()]
+    if twin:
+        handles.append(plt.Line2D([], [], color=NEUTRAL['reference'], marker='o', mfc='white', lw=0.6, ms=3.5, label='untrained twin'))
+    return handles
+
+
 # %%
 if __name__ == '__main__':
 

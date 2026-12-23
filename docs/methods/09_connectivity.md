@@ -4,7 +4,8 @@
 analyses need a cell whose state is its activity (vanilla, leaky, GRU; not the LSTM, whose state also
 holds $c$). The gate terms are for the GRU; the leaky cell has its own split (below). Results:
 [`../RNN_LOG.md`](../RNN_LOG.md), 2026-10-12. What follows from these results, the readout, how
-'now' is kept, the learned weights and lesions, is in [10](10_mechanism.md).
+'now' is kept, the learned weights and lesions, is in [10](10_mechanism.md). The reward-step edits
+(2026-10-28) are used on all 18 full-maze nets and their untrained twins, any cell (log 2026-10-28).
 
 ## In plain language
 
@@ -49,6 +50,20 @@ step is rewritten in them. A conveyor belt of goals predicts:
 7. **Single units.** Is the conveyor laid out on single units, each carrying one rank and wired to
    the units of the rank below? Or is it spread across units? Each is compared with the same
    network in randomly rotated unit bases.
+8. **Editing the reward step's input** (2026-10-28, on all 18 full-maze nets and their untrained
+   twins). One input step is changed and the network runs on from it.
+   - **The edits.** At the step whose input carries a reward:
+     - take the reward bit away;
+     - blank the place, or the place and the move;
+     - or swap the place for a node outside the loop.
+
+     As controls, a reward bit is added at a step between rewards, or the place is blanked there.
+   - **A write from the place.** If next+2 is written by the place at a reward:
+     - blanking the place leaves next+2 without the goal just reached;
+     - a swapped place travels down the ranks instead, so three legs later the agent heads for it.
+   - **A carry.** If next+2 is carried round from 'now', neither edit matters.
+   - **The reward bit.** If the reward bit is what moves the conveyor, taking it away leaves every
+     rank one goal behind, and adding one moves them one ahead.
 
 **Example.** Take a perfect conveyor that refills next+2 from the input.
 - At a reward, the block from next to now is a rotation, with norm 1.41. So are next+1 to next and
@@ -219,6 +234,96 @@ step is rewritten in them. A conveyor belt of goals predicts:
 | tuned units | best tuning ≥ 0.1 × the strongest unit's |
 | rotations | 200 |
 
+### Dissecting the reward step's input (2026-10-28)
+
+The analyses above linearise one step. This one edits a single input step of each episode and lets
+the network run on from it. It tests the claim that next+2 is written by the place input at a reward
+(handoff §8.7, working model row 3).
+
+- **The step.** $t_n$ is the step whose input carries the $n$th reward. Its input holds:
+  - the place of the goal $X$ just reached;
+  - the reward bit;
+  - the move that arrived;
+  - in C2, the goal index, already advanced. It is left alone.
+
+  After the shift, now = B, next = C, next+1 = D and next+2 = X. So X is the target three legs
+  on.
+- **Edits,** one input step per episode (`reward_inputs.MODES`):
+
+  | mode | edit | at |
+  |---|---|---|
+  | `no_reward` | reward bit set to 0 | $t_n$ |
+  | `no_place` | place one-hot all zeros | $t_n$ |
+  | `no_place_move` | place and previous move all zeros (agents only) | $t_n$ |
+  | `other_place` | place set to F, a node outside the loop's goals, picked from one number per episode | $t_n$ |
+  | `fake_reward` | reward bit set to 1 | the hold step |
+  | `hold_no_place`, `hold_no_place_move`, `hold_other_place` | as above (controls) | the hold step |
+
+  The hold step is the first step from $t_n + 2$ on, before the next reward's step, whose input is a
+  node outside the loop's goals; its place is H. A leg that passes no such node has no hold step: in
+  C1 GRU s2, 1,435 of 2,416 edits have one.
+- **Planes, offline.**
+  - **The drive.** The recorded inputs (`connectivity.network_inputs`) are edited at one step per
+    episode, then driven through the cell from zeros: `connectivity.drive_cell`, or for the window
+    observer window by window (`rollout.window_states`).
+    - The unedited drive must give back the recording within $10^{-3}$.
+    - For agents the drive is open loop after the edit: the recorded path continues.
+  - **Edits** at the 5th, 9th, 13th and 17th rewards, one drive each. That is up to 4 × 604 edits
+    per mode.
+  - **Decoders.** Per rank $k$, an all-unit multinomial logistic decoder of the goal $k$ ahead (9
+    nodes).
+    - Its input is activity with the place's mean removed, then z-scored.
+    - It is fitted on the intact recording's mid third of legs after the first lap, as in §8.18 and
+      [06](06_rank_subspaces.md), in 10 folds of loops.
+    - Each fold's decoders read the edited activity of their own held-out loops.
+  - **Readout.** At the mid third of the four legs after the edit (offsets 0–3), at steps after the
+    edit only. For each edit, offset and rank, it gives the fraction of steps decoded as each item:
+    - the loop's goals, named from $t_n$: B, C, D, X;
+    - F, H, or any other node.
+  - **Measures.**
+    - The intact label: rank $k$ at offset $o$ holds item $(o + k) \bmod 4$.
+    - One rank behind, $(o + k - 1) \bmod 4$, which is what a missed shift leaves.
+    - One rank ahead, $(o + k + 1) \bmod 4$, which an extra shift gives.
+    - The diagonal, rank $3 - o$ at offset $o$: where an item written into next+2 at the edit sits
+      (X, F or H).
+  - **Twins.** The same is run on the untrained twin, with its own decoders on its own recording.
+    This is what a passive trace of the input does with the same edit.
+  - **Intervals.** 95% bootstrap over episodes (each episode's edits averaged first), 1,000
+    resamples.
+- **Behaviour, closed loop** (agents).
+  - **The hook.** `evaluate.run_episodes(..., input_hook=)` edits the input before the cell reads
+    it. `reward_inputs.InputHook` finds the same steps online; its 'none' mode only logs them.
+  - **Runs.** Each mode reruns the recording's 604 episodes with 1/6 random moves, paired with the
+    intact rerun. The seeds are the same, so the two runs agree up to the edit. The edit is at the
+    5th reward.
+  - **Measured:**
+    - the legs at offsets 0–5 on a shortest path, edited minus intact, over the episodes that
+      finished the leg in both runs, with bootstrap intervals (`lesions.offset_effects`). A last
+      leg left unfinished, with time left for a shortest path, counts as a failure (`leg_results`),
+      so a net left stuck by an edit is counted;
+    - F reached before X on the offset-3 leg (`other_place`);
+    - the first of the loop's goals reached after the edit. For `no_reward`, X means the loop did
+      not move on;
+    - C reached before B (`fake_reward`);
+    - the steps to the next reward, and the rewards from the edit on.
+- **Observers.** Their next-reward head's prediction at the steps carrying rewards $n + o$
+  ($o = 0..3$), edited and intact. Measured: P(the intact next reward), and P(F) at offset 3.
+- **The 'now' confound.** The place at the reward step also sets 'now', as B − place. An edited
+  place gives the first move from X a wrong vector, which the nets correct over the next steps.
+  Offsets 1–3 read the stored goals; offset 0 reads both.
+- **Offset 0 in the planes.** For a few steps the edited input leaves its own trace. The decoders
+  were fitted on activity in which the last reward's place and next+2 always agree, so they read
+  that trace as next+2. The noiseless planted carry cell shows this. Only offsets 1–3 tell a write
+  from a carry.
+
+| parameter | value |
+|---|---|
+| edits | planes: the 5th, 9th, 13th and 17th rewards, one drive each. Behaviour: the 5th |
+| decoders | logistic per rank, C = 1, tol 1e-3, at most 500 iterations; place means removed and z-scored on the training fold; 10 folds of loops |
+| readout steps | the mid third of legs $n$ to $n + 3$, after the edit step |
+| behaviour | 604 episodes × 320 steps, 1/6 random moves, paired seeds |
+| intervals | 1,000 bootstrap resamples of episodes |
+
 ## Reading the figure
 
 `figures/connectivity/<date>_<run>_<tag>.png` has 3 × 4 panels.
@@ -285,6 +390,26 @@ Measured 2026-10-12, in `tests/test_connectivity.py`:
   ratios.
 - Only a ratio near 1, with the place term opposite the goal term, means a vector to the goal.
 
+**Reward-step edits** (`tests/test_reward_inputs.py`, measured 2026-10-28).
+- **Cells and behaviour.** The planted conveyor with 'now' a location, refilling next+2 by a write or
+  a carry. It runs on the belief oracle's behaviour, 40 held-out loops × 4 episodes.
+- **The acting agent.** It has the loop already learnt, so its planes start holding the goals.
+  - Its 'now' is the vector to the goal, kept by the difference of places, so a wrong place input is
+    corrected a step later.
+  - It writes next+2, and its policy head moves along 'now'.
+  - Run for 160 episodes with no random moves.
+
+| check | measured | asserted |
+|---|---|---|
+| write, `no_place` | X on the diagonal 0.06 at every offset (intact 0.88–0.94) | < 0.2 at offsets 1–3 |
+| write, `other_place` | F 0.73, 0.93, 0.90, 0.81; X ≤ 0.01 | F > 0.7 and X < 0.2 at offsets 1–3 |
+| carry, `no_place` and `other_place` | X 0.44, 0.82, 0.75, 0.82 and 0.38, 0.81, 0.75, 0.82 (intact 0.77, 0.82, 0.75, 0.82): offset 0 is the input's trace | > 0.6, and within 0.1 of intact, at offsets 1–3; F < 0.1 |
+| `no_reward` | next and next+1 one rank behind, 0.98 and 0.97 (write) or 0.84 and 0.85 (carry); their intact labels ≤ 0.04 | > 0.7; < 0.1 |
+| `fake_reward` | 'now' to next+1 one rank ahead: 0.91–0.98 (write), 0.63–0.85 (carry). H in next+2: 0.87 (write), 0.11 (carry) | > 0.5. H > 0.6 (write), < 0.2 (carry) |
+| hold edits | X at offsets 1–3 within 0.02 of intact | within 0.1 |
+| acting agent | legs at offsets 0–3, intact 0.95–0.96. `no_reward` 0.10 at offset 0, and X is the next goal reached in 0.63 (intact 0.00). `no_place` 0.56, 0.95, 0.94, 0.16. `other_place` 0.60, 0.95, 0.94, 0.19, with F before X 0.87 (intact 0.17). `fake_reward`: C before B 0.94 (intact 0.07). Hold edits 0.94–0.99 at offsets 1–3 | `no_reward` < 0.3 at offset 0. `no_place` and `other_place` > 0.9 at offsets 1–2 and < 0.3 at 3. F before X > 0.7. C before B > 0.8. Hold edits > 0.9 at offsets 1–3 |
+| hooks | an identity input hook on a GRU agent repeats `run_episodes` bit for bit. The 'none' hook repeats the run, and logs the steps the offline rules give | exact |
+
 ## History
 
 All on 2026-10-12.
@@ -327,3 +452,24 @@ All on 2026-10-12.
 - `src/taskspace_rnns/analysis/synthetic.py`: `PlantedConveyorCell`, and
   `plant_rank_code(..., to_goal=True)`.
 - `tests/test_connectivity.py`: the synthetic gate.
+- **The reward-step edits:**
+  - `src/taskspace_rnns/analysis/reward_inputs.py`:
+    - the edits: `MODES`, `reward_steps`, `hold_steps`, `other_places`, `edit_inputs`;
+    - the planes: `fit_decoders`, `decode`, `item_table`, `offline_readout`;
+    - the closed loop: `InputHook`, `leg_results`, `behaviour_readout`;
+    - the observers: `head_table`;
+    - the summaries: `measures`, `summarise`, `paired`.
+  - The hooks: `evaluate.run_episodes(..., input_hook=)` and `lesions.paired_run(..., input_hook=)`.
+  - `src/taskspace_rnns/run_reward_inputs.py`: everything for one net and its twin. `--figure` draws
+    every net of a tag with `plotting.plot_reward_inputs`.
+
+    ```
+    python -m taskspace_rnns.run_reward_inputs trained_models/rl_C1_gru_Lnew_s2 --tag v1
+    python -m taskspace_rnns.run_reward_inputs --figure --tag v1
+    ```
+
+    It writes `data/results/reward_inputs_<run>_<tag>.npz` and `.json`, and
+    `figures/reward_inputs/<date>_reward_inputs_<tag>_{planes,behaviour,head}.png` and `.pdf`.
+    One net and its twin take 6–23 minutes on 2 threads (at most 3 GB); nothing is overwritten. `--table`
+    prints every net of a tag as the log's tables.
+  - `tests/test_reward_inputs.py`: the synthetic gate.

@@ -40,7 +40,7 @@ LATE = 0.75                  # a run is judged on its tests from this fraction o
 @torch.no_grad()
 def run_episodes(agent, env, goals, periods, n_steps, goal_input_size=0, slip=0.0,
                  greedy=False, record_hidden=False, head='policy', record_state=False, state_hook=None,
-                 record_outputs=False, readout_hook=None):
+                 record_outputs=False, readout_hook=None, input_hook=None):
     """
     Let the agent act for n_steps in env (one episode per env, all starting together).
     slip: probability of replacing the chosen action with a random one.
@@ -50,6 +50,8 @@ def run_episodes(agent, env, goals, periods, n_steps, goal_input_size=0, slip=0.
     have already read the step's activity, so it acts from the next step on.
     readout_hook: f(state) -> state applied after every step before the heads read it: the outputs,
     the recorded h and the state carried on are the edited ones (steering.py).
+    input_hook: f(x) -> x applied to every step's input before the cell reads it (reward_inputs.py);
+    the env and the record are untouched.
     record_outputs: also keep the action probabilities and, for RL agents, the value readout.
     Returns dict of (n_steps, n_envs) arrays: place, reward, goal_idx (the target before the step),
     at_node, action; plus start (n_envs,) and, if asked, h (n_steps, n_envs, n_hidden).
@@ -73,6 +75,8 @@ def run_episodes(agent, env, goals, periods, n_steps, goal_input_size=0, slip=0.
     reward, action = np.zeros(n), -np.ones(n, dtype=int)
     for t in range(n_steps):
         x = make_input(env.maze, place, reward, action, env.goal_idx, goal_input_size).to(device)
+        if input_hook is not None:
+            x = input_hook(x)
         out, h, state = agent.step(x, state)
         if readout_hook is not None:
             state = readout_hook(state)

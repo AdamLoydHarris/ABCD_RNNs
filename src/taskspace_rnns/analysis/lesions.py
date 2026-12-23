@@ -95,15 +95,16 @@ class RewardLesion:
 
 
 def paired_run(agent, maze, goals, periods, n_steps, goal_input_size=0, hook=None, slip=1 / 6, seed=0,
-               readout_hook=None, record_hidden=False):
-    """One rerun of the episodes. hook, readout_hook: f(env) -> a state hook (after the heads read the
-    step) or a readout hook (before), or None. The same seeds every call. A DAgger net acts through
-    its action head."""
+               readout_hook=None, record_hidden=False, input_hook=None):
+    """One rerun of the episodes. hook, readout_hook, input_hook: f(env) -> a state hook (after the
+    heads read the step), a readout hook (before) or an input hook (on the input, before the cell),
+    or None. The same seeds every call. A DAgger net acts through its action head."""
     torch.manual_seed(seed)
     env = MazeEnv(maze, len(goals), seed=seed)
     return run_episodes(agent, env, goals, periods, n_steps, goal_input_size, slip=slip,
                         state_hook=None if hook is None else hook(env),
                         readout_hook=None if readout_hook is None else readout_hook(env),
+                        input_hook=None if input_hook is None else input_hook(env),
                         record_hidden=record_hidden, head='policy' if 'policy' in agent.heads else 'action')
 
 
