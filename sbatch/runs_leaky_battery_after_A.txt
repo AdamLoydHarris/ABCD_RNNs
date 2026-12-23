@@ -1,0 +1,14 @@
+run_periods trained_models/dagger_C4_leaky_Lnew_s2_bptt64 --mechanism --tag v2
+run_periods trained_models/dagger_C4_leaky_Lnew_s2_bptt64 --gating --tag v3
+run_periods trained_models/dagger_C4_leaky_Lnew_s3_bptt64 --mechanism --tag v2
+run_periods trained_models/dagger_C4_leaky_Lnew_s3_bptt64 --gating --tag v3
+run_periods trained_models/dagger_C4_leaky_L35_s2_bptt64 --mechanism --tag v2
+run_periods trained_models/dagger_C4_leaky_L35_s2_bptt64 --gating --tag v3
+run_periods trained_models/dagger_C4_leaky_L35_s3_bptt64 --mechanism --tag v2
+run_periods trained_models/dagger_C4_leaky_L35_s3_bptt64 --gating --tag v3
+run_periods trained_models/window_C4_leaky_Lnew_s2 --mechanism --tag v2
+run_periods trained_models/window_C4_leaky_Lnew_s2 --gating --tag v3
+run_periods trained_models/window_C4_leaky_Lnew_s3 --mechanism --tag v2
+run_periods trained_models/window_C4_leaky_Lnew_s3 --gating --tag v3
+run_periods trained_models/stateful_C4_leaky_Lnew_s3_bptt64 --mechanism --tag v2
+run_periods trained_models/stateful_C4_leaky_Lnew_s3_bptt64 --gating --tag v3

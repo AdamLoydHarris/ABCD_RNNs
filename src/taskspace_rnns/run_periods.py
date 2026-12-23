@@ -83,7 +83,9 @@ active in one task structure), on the steps from the third reward on, when both 
                 other period's mean or to their own, against matched and most-loaded units, and the
                 sustained period axis mirrored, against variance-matched axes (structure_swap)
 written to data/results/periods_structure_<run>_<tag>; planted references: PlantedPeriodCell
-'shared' with its period axis (context) and without (no_context). Versions: v1 (2026-10-16) tested the
+'shared' with its period axis (context) and without (no_context); and (2026-10-26) the planted routers
+acting (synthetic.PlantedRouteAgent, route_records: route_recency, route_recency_rotated, route_skip,
+route_skip_content), so that the swap has a gate with a known answer. Versions: v1 (2026-10-16) tested the
 held-out R^2 gain against loop-label shuffles, as stage A's period_units; on an untrained net it put no
 unit below p 0.2, for reasons not established (on noise with an offset per loop it flags 0.06-0.10).
 v2 (2026-10-16) tests each held-out loop's mean residual between the periods' loops, as the poster's
@@ -93,6 +95,13 @@ from the third reward on, against matched and most-loaded units: agents rerun (G
 observers driven offline (structure_ablation; periods_structure_ablation_<run>_<tag>). With
 --performance, the tag's tuned fractions against the nets' last-quarter performance, across nets
 (structure_performance; periods_structure_performance_<tag>_r3).
+
+--axes (2026-10-27) sets the period's population code instead of mirroring it (control_axes): the
+context swap's sustained period axis, its part outside the frame planes and its part inside, set from
+the third reward on to the other period's mean projection, to its own, or to anti (2 own - other), against
+axes of matched variance; agents rerun (periods.AxisHook; an LSTM in its whole state), observers driven
+offline (periods.axis_states); read by periods.rule_after (agents) and prediction_after (observers);
+written to data/results/periods_axes_<run>_<tag>; planted references: the routers (route_*).
 
 --planted runs the same on synthetic.PlantedPeriodCell in each mode (shared, top, separate, mixed,
 both, and both_from_next+1, where AB's new 'now' comes from next+1), driven with the belief oracle's
@@ -122,9 +131,12 @@ from taskspace_rnns.analysis import periods as PR
 from taskspace_rnns.analysis.now_vector import linear_heads
 from taskspace_rnns.analysis import lesions as L
 from taskspace_rnns.analysis.synthetic import (planted_behaviour, PlantedPeriodCell, period_context,
-                                               PlantedEventCell, event_context)
-from taskspace_rnns.evaluate import score_agent, late_scores
-from taskspace_rnns.rollout import load_agent
+                                               PlantedEventCell, event_context, PlantedRouteAgent)
+from taskspace_rnns.agents import input_size
+from taskspace_rnns.evaluate import score_agent, late_scores, run_episodes
+from taskspace_rnns.maze_env import build_maze, MazeEnv
+from taskspace_rnns.rollout import load_agent, make_held_out_episodes, balanced_episodes
+from taskspace_rnns.tasks import CONDITIONS, make_task_set
 from taskspace_rnns.train_supervised import WINDOW
 from taskspace_rnns.utils import return_paths
 
@@ -382,7 +394,7 @@ def gating_analysis(agent, args, train, test, maze, ks=(5, 10, 20), n_samples=10
         if f'{name}_response' in out:
             resp = np.argsort(-np.abs(out[f'{name}_response']))
             out[key.replace('_units', '_overlap_response')] = np.array([len(set(top[:k]) & set(resp[:k])) / k for k in ks])
-    if objective not in WATCHERS and hasattr(agent, 'heads') and isinstance(getattr(cell, 'cell', None), torch.nn.GRUCell):
+    if objective not in WATCHERS and hasattr(agent, 'heads') and cell.state_size == cell.n_hidden:   # GRU, leaky
         out.update(gating_clamps(agent, test, maze, out, means, ks, n_random, seed))
     return out
 
@@ -460,6 +472,28 @@ PLANTED_EVENT = {'upshift': ('upshift', 0.0, False), 'both': ('both', 0.0, False
                  'gate_unit': ('upshift', 0.5, False), 'gate_input': ('upshift', 0.5, True)}
 
 
+def route_records(seed=0, slip=1 / 6, n_steps=320, **kwargs):
+    """A planted router (synthetic.PlantedRouteAgent, kwargs: route, control, aligned) and its recordings
+    acting on C4's held-out loops (240 episodes per period) and level new's training loops (360), with
+    1/6 random moves, as the nets' (rollout.py --balance); the agent, train, test and the maze"""
+    maze = build_maze(CONDITIONS['C4']['maze'])
+    agent = PlantedRouteAgent(maze, input_size(maze), seed=seed, **kwargs)
+    task_set = make_task_set(maze, CONDITIONS['C4']['periods'], 'new')
+    out = {}
+    for split, balance in (('test', 240), ('train', 360)):
+        episodes = balanced_episodes(task_set, 151, balance, split)
+        goals, periods, loop_id = make_held_out_episodes(task_set, maze, 151, episodes, np.random.default_rng(seed), split)
+        torch.manual_seed(seed)                                        # the head's ties are drawn by torch
+        out[split] = run_episodes(agent, MazeEnv(maze, len(goals), seed=seed), goals, periods, n_steps, slip=slip,
+                                  record_hidden=True, head='action')
+        out[split]['loop_id'] = loop_id
+    return agent, out['train'], out['test'], maze
+
+
+PLANTED_ROUTE = {'route_recency': dict(route='recency'), 'route_recency_rotated': dict(route='recency', aligned=False),
+                 'route_skip': dict(route='skip'), 'route_skip_content': dict(route='skip', control='content')}
+
+
 def summarise_event(res, a=2, b=3):
     """Headline numbers of stage C"""
     rnd = lambda v, d=3: np.round(np.asarray(v, dtype=float), d).tolist()
@@ -529,7 +563,7 @@ def structure_analysis(agent, args, train, test, maze, untrained=None, n_shuffle
     beta, tuned = out['goals_trained_beta'], out['goals_trained_p'] < 0.05
     unit = int(np.argmax(np.where(tuned, beta, -np.inf))) if tuned.any() else int(np.argmax(np.abs(beta)))
     out.update({f'trace_{k}': v for k, v in PR.structure_trace(train, test, maze, unit, 'goals').items()})
-    if objective not in WATCHERS and hasattr(agent, 'heads') and isinstance(getattr(cell, 'cell', None), torch.nn.GRUCell):
+    if objective not in WATCHERS and hasattr(agent, 'heads') and cell.state_size == cell.n_hidden:   # GRU, leaky
         out.update(structure_swap(agent, maze, train, test, out, STRUCTURE_KS, n_random, seed))
     return out
 
@@ -756,6 +790,277 @@ def summarise_structure_ablation(res):
     return out
 
 
+def control_axes(agent, args, train, test, maze, n_random=5, seed=0):
+    """
+    The period's population code set, not mirrored (control units, 2026-10-27; methods 11): from each
+    episode's third reward on, at every step, the state's projection on an axis is set to a period's
+    mean projection on the training loops' steps from the third reward on (periods.AxisHook), in paired
+    reruns of the held-out episodes (agents), or offline on the recorded oracle walk (observers,
+    periods.axis_states). An LSTM's axes lie in its whole state, [h | c].
+        axes    'kept'        the context swap's sustained period axis: ABC's mean minus AB's, with the
+                              input-combination means removed
+                'outside'     its part outside the span of both periods' frame planes (in h)
+                'inside'      its part inside that span
+                'matched<j>'  n_random axes of its variance in the top 20 principal axes (matched_axes)
+        modes   'other' each period set to the other's mean projection, 'own' to its own, 'anti' to
+                2 own - other; matched axes 'other' only; and 'kept' mirrored at every step as the context
+                swap did ('flip'; agents whose state is their activity)
+    Outcomes by period (AB, ABC). Agents: rule_after (P back, back directly, on directly, none within 40
+    steps, steps, n), known legs and rule_rates. Observers: prediction_after (P back, P on, n) and the
+    next-reward accuracy (watching_accuracy), with the recorded activity's beside the intact drive's.
+    """
+    cell, objective = agent.cell, args.get('objective')
+    lstm = cell.state_size != cell.n_hidden
+    view = lambda r: dict(r, h=r['state'].astype(float)) if lstm else r
+    a, b = PR.periods_of(test)
+    tr = view(train)
+    mask = PR.known_mask(tr)
+    period = np.broadcast_to(tr['periods'][None, :], mask.shape)[mask]
+    resid = PR.residual_activity(tr, mask, PR.cell_means(tr, mask, C.input_cells(tr).max() + 1))
+    u = resid[period == b].mean(0) - resid[period == a].mean(0)
+    span = PR.plane_span([f['V'] for f in PR.frames(train, maze).values()])
+    span = np.pad(span, ((0, 0), (0, cell.state_size - cell.n_hidden)))          # an LSTM's c has no planes
+    inside = span.T @ (span @ u)
+    axes = {'kept': u, 'outside': u - inside, 'inside': inside}
+    rng = np.random.default_rng(seed)
+    axes.update({f'matched{j}': v for j, v in enumerate(PR.matched_axes(view(test), u / np.linalg.norm(u), n_random, rng, cov=True))})
+    H = tr['h'][mask].astype(float)
+    out = {'axis_names': np.array(list(axes)), 'axes': np.array([v / np.linalg.norm(v) for v in axes.values()]),
+           'axis_norms': np.array([np.linalg.norm(v) for v in axes.values()]),
+           'share_outside': np.array(np.linalg.norm(u - inside) ** 2 / np.linalg.norm(u) ** 2)}
+    if objective in WATCHERS:
+        window = WINDOW if objective == 'window' else None
+        X = C.network_inputs(test, maze, prev_action=False)
+        W, bias = linear_heads(agent)['next_reward']
+        onset, active = PR.third_reward_onset(test), F.leg_and_phase(test)[0] >= 3
+        keys = ('rule', 'accuracy')
+        score = lambda h: (np.array([PR.prediction_after(test, h, W, bias, onset)[P] for P in (a, b)]),
+                           np.array([PR.watching_accuracy(test, h, W, bias, window)[P] for P in (a, b)]))
+        out['axes_recorded_rule'], out['axes_recorded_accuracy'] = score(test['h'].astype(float))
+        out['axes_intact_rule'], out['axes_intact_accuracy'] = score(
+            PR.axis_states(cell, X, u, [0, 0], np.zeros(X.shape[:2]), test['periods'], window))
+        run_axis = lambda v, values: score(PR.axis_states(cell, X, v, values, active, test['periods'], window))
+    else:
+        goals, periods, n_steps = test['goals'], test['periods'], test['reward'].shape[0]
+        run = lambda factory=None: L.paired_run(agent, maze, goals, periods, n_steps, 0, readout_hook=factory, seed=seed)
+        keys = ('rule', 'known', 'rule_rates')
+
+        def score(rec):
+            after, rules = PR.rule_after(rec, maze, PR.third_reward_onset(rec)), PR.rule_rates(rec, maze)
+            known = [score_agent(PR.select(rec, rec['periods'] == P), maze)['known_shortest'] for P in (a, b)]
+            return np.array([after[a], after[b]]), np.array(known), np.array([rules[a], rules[b]])
+        out.update({f'axes_intact_{k}': r for k, r in zip(keys, score(run()))})
+        run_axis = lambda v, values: score(run(lambda env: PR.AxisHook(env, v, values)))
+    for name, v in axes.items():
+        v = v / np.linalg.norm(v)
+        proj = {P: float((H[period == P] @ v).mean()) for P in (a, b)}
+        out[f'axes_{name}_proj'] = np.array([proj[a], proj[b]])
+        modes = {'other': [proj[b], proj[a]], 'own': [proj[a], proj[b]], 'anti': [2 * proj[a] - proj[b], 2 * proj[b] - proj[a]]}
+        for mode, values in modes.items():
+            if not name.startswith('matched') or mode == 'other':
+                out.update({f'axes_{name}_{mode}_{k}': r for k, r in zip(keys, run_axis(v, values))})
+        if name == 'kept' and objective not in WATCHERS and not lstm:
+            res = score(run(lambda env: PR.StructureHook(env, 'flip', axis=v, origin=(proj[a] + proj[b]) / 2)))
+            out.update({f'axes_kept_flip_{k}': r for k, r in zip(keys, res)})
+    return out
+
+
+def control_stage(agent, args, train, test, maze, structure, untrained=None, gain_max=0.01, n_samples=1000, n_random=5,
+                  seed=0):
+    """
+    The rest of the control-unit tests after the projection test (methods 11; plan of 2026-10-26), on the
+    steps from the third reward on. structure: the net's periods_structure_<run>_v2 results.
+        units     each unit's goal gain (periods.goal_gain), trained and untrained. Candidate control units:
+                  tuned to the period in the GLM's 'goals' design (p < 0.05), the same sign in every bin of
+                  legs, and goal-free (gain below gain_max, set on the planted routers' latch units). The
+                  period coefficients' concentration: the share of the squared |beta| in the top 5% and 10% of
+                  units, trained against the untrained twin, a random direction's beside them. Leaky cells: units
+                  silent (below 0.01) on 0.9 of one period's steps and active on half of the other's
+        lasting   the period decoded with the inputs and contents out (periods.residual_period), whole, inside
+                  and outside the planes, by bin of legs; the period axis's course around t* (axis_course),
+                  the whole axis and its part outside the planes; trained and twin, each on its own axes
+        chain     periods.chain_decoding, trained and twin
+        flows     cells whose state is their activity: CONTROL_FLOWS' gains at up to n_samples held-out reward
+                  steps of each period (periods.edited_flows), recorded, and with the previous state's period
+                  axis (whole, outside) or the candidate units set to the other period's level, own and anti;
+                  n_random matched axes set to the other's
+        swap      agents: the candidate units and the 10 of largest |beta| set from reward 3 to the other
+                  period's mean, own and anti (an LSTM's h and c), 3 matched sets and the most plane-loaded
+                  units to the other's; rule_after and known legs
+    """
+    cell, objective = agent.cell, args.get('objective')
+    N, lstm, rng = cell.n_hidden, cell.state_size != cell.n_hidden, np.random.default_rng(seed)
+    a, b = PR.periods_of(test)
+    out = {}
+
+    def axes_of(tr, te):
+        frames = PR.frames(tr, maze)
+        span = PR.plane_span([f['V'] for f in frames.values()])
+        mask = PR.known_mask(tr)
+        period = np.broadcast_to(tr['periods'][None, :], mask.shape)[mask]
+        means = PR.cell_means(tr, mask, max(C.input_cells(r).max() for r in (tr, te)) + 1)
+        resid = PR.residual_activity(tr, mask, means)
+        u = resid[period == b].mean(0) - resid[period == a].mean(0)
+        u = u / np.linalg.norm(u)
+        outside = u - span.T @ (span @ u)
+        axes = {'whole': u, 'outside': outside / np.linalg.norm(outside)}
+        levels = {k: np.array([(resid[period == P] @ v).mean() for P in (a, b)]) for k, v in axes.items()}
+        raw = {k: np.array([(tr['h'][mask][period == P].astype(float) @ v).mean() for P in (a, b)]) for k, v in axes.items()}
+        return frames, span, means, axes, levels, raw
+    frames, span, means, axes, levels, raw = axes_of(train, test)
+    twin = None if untrained is None else axes_of(*untrained)
+
+    # units
+    t, p = structure['goals_trained_t'], structure['goals_trained_p']
+    beta, bin_t = structure['goals_trained_beta'], structure['goals_trained_bin_t']
+    out['gain'] = PR.goal_gain(train, test, maze)
+    if untrained is not None:
+        out['gain_untrained'] = PR.goal_gain(*untrained, maze)
+    steady = np.all(np.sign(bin_t) == np.sign(t)[None, :], axis=0)
+    order = np.argsort(-np.abs(t))
+    out['candidates'] = order[((p < 0.05) & steady & (out['gain'] < gain_max))[order]]
+    share = lambda v, q: np.sort(v ** 2)[::-1][:max(1, int(round(q * len(v))))].sum() / (v ** 2).sum()
+    gauss = rng.standard_normal((1000, N))
+    out['concentration'] = np.array([[share(beta, q), share(structure['goals_untrained_beta'], q) if 'goals_untrained_beta' in structure
+                                      else np.nan, np.mean([share(g, q) for g in gauss])] for q in (0.05, 0.10)])
+    if getattr(cell, 'w_rec', None) is not None:                       # the leaky cell: units on in one period only
+        mask = PR.known_mask(test)
+        period = np.broadcast_to(test['periods'][None, :], mask.shape)[mask]
+        silent = np.array([(test['h'][mask][period == P] < 0.01).mean(0) for P in (a, b)])
+        out['silent'] = silent
+        out['on_off'] = np.flatnonzero(((silent[0] >= 0.9) & (silent[1] <= 0.5)) | ((silent[1] >= 0.9) & (silent[0] <= 0.5)))
+
+    # a lasting period code
+    for which, recs, ax in (('trained', (train, test), (frames, span, means, axes, levels)),
+                            ('untrained', untrained, twin and twin[:5])):
+        if recs is None:
+            continue
+        fr, sp, mn, axs, lv = ax
+        out.update({f'residual_{which}_{part}': v for part, v in PR.residual_period(*recs, maze, sp).items()})
+        for name, v in axs.items():
+            course = PR.axis_course(recs[1], mn, v, lv[name])
+            out.update({f'course_{which}_{name}_{P}': c for P, c in course.items()})
+        chain = PR.chain_decoding(*recs, maze['n_nodes'])
+        out.update({f'chain_{which}_{Pt}_{Pe}': v for (Pt, Pe), v in chain.items()})
+
+    # flows at reward steps
+    cand = out['candidates'][:max(1, min(len(out['candidates']), N // 3))] if len(out['candidates']) else np.array([], int)
+    mask = PR.known_mask(train)
+    period = np.broadcast_to(train['periods'][None, :], mask.shape)[mask]
+    unit_means = {P: train['h'][mask][period == P].astype(float).mean(0) for P in (a, b)}
+    if not lstm:
+        X = C.network_inputs(test, maze, prev_action=objective not in WATCHERS)
+        window = WINDOW if objective == 'window' else None
+        V = frames[b]['V']
+        M, Pj = PR.maze_maps(V, frames[b]['vectors'], maze), PR.projector(V)
+        matched = PR.matched_axes(test, axes['whole'], n_random, rng, cov=True)
+        reward = C.step_kinds(test)['reward'] & PR.known_mask(test)
+        out['flow_names'] = np.array(list(PR.CONTROL_FLOWS))
+        for i, P in enumerate((a, b)):
+            other = (a, b)[1 - i]
+            t_, e_ = C.sample_steps(reward & (test['periods'] == P)[None, :], n_samples, seed)
+            x, h_prev, _ = PR.step_samples(test, X, t_, e_, cell, window)
+            edits = {}
+            for name, v in axes.items():
+                own, oth = raw[name][i], raw[name][1 - i]
+                for mode, val in (('other', oth), ('own', own), ('anti', 2 * own - oth)):
+                    edits[f'{name}_{mode}'] = lambda h, v=v, val=val: h + (val - h @ v)[:, None] * v[None, :]
+            for j, v in enumerate(matched):
+                own, oth = [(train['h'][mask][period == Q].astype(float) @ v).mean() for Q in (P, other)]
+                edits[f'matched{j}_other'] = lambda h, v=v, val=oth: h + (val - h @ v)[:, None] * v[None, :]
+            if len(cand):
+                for mode, val in (('other', unit_means[other][cand]), ('own', unit_means[P][cand]),
+                                  ('anti', 2 * unit_means[P][cand] - unit_means[other][cand])):
+                    edits[f'candidates_{mode}'] = lambda h, val=val: _set_units(h, cand, val)
+            out.update({f'flows_{P}_{k}': v for k, v in PR.edited_flows(cell, x, h_prev, Pj, V, M, edits).items()})
+
+    # swaps
+    if objective not in WATCHERS and hasattr(agent, 'heads'):
+        goals, periods, n_steps = test['goals'], test['periods'], test['reward'].shape[0]
+        run = lambda factory=None: L.paired_run(agent, maze, goals, periods, n_steps, 0, readout_hook=factory, seed=seed)
+
+        def score(rec):
+            after = PR.rule_after(rec, maze, PR.third_reward_onset(rec))
+            return np.array([after[a], after[b]]), np.array(
+                [score_agent(PR.select(rec, rec['periods'] == P), maze)['known_shortest'] for P in (a, b)])
+        out['swap_intact_rule'], out['swap_intact_known'] = score(run())
+        state = train['state'].astype(float) if lstm else train['h'].astype(float)
+        state_means = {P: state[mask][period == P].mean(0) for P in (a, b)}
+        columns = lambda u: np.r_[u, u + N] if lstm else np.asarray(u)
+        variance = test['h'][PR.known_mask(test)].astype(float).var(0)
+        loading = (frames[b]['V'] ** 2).sum((0, 1))
+        sets = {'top10': order[:10]}
+        if len(cand):
+            sets['candidates'] = cand
+        for name, units in sets.items():
+            cols = columns(units)
+            own, oth = np.stack([state_means[a][cols], state_means[b][cols]]), np.stack([state_means[b][cols], state_means[a][cols]])
+            swapped = lambda c: np.stack([state_means[b][c], state_means[a][c]])     # AB's episodes get ABC's mean
+            picks = {'top': (cols, {'other': oth, 'own': own, 'anti': 2 * own - oth})}
+            picks.update({f'matched{j}': (columns(m), {'other': swapped(columns(m))})
+                          for j, m in enumerate(PR.matched_units(units, variance, loading, rng, 3))})
+            lc = columns(np.argsort(-loading)[:len(units)])
+            picks['loading'] = (lc, {'other': swapped(lc)})
+            for label, (use, modes) in picks.items():
+                for mode, values in modes.items():
+                    res = score(run(lambda env, use=use, values=values: PR.StructureHook(env, 'clamp', units=use, values=values)))
+                    out[f'swap_{name}_{label}_{mode}_rule'], out[f'swap_{name}_{label}_{mode}_known'] = res
+            out[f'swap_units_{name}'] = units
+    return out
+
+
+def summarise_control(res, a=2, b=3):
+    """Headline numbers of the control stage: candidate units and goal gains; concentration; the period
+    decoded with the contents out; the axis's course at t* (offsets -5, -1, 1, 3, 10, 30); the flows at
+    reward steps, recorded and edited; the swaps' rule after the fourth reward"""
+    rnd = lambda v, d=3: np.round(np.asarray(v, dtype=float), d).tolist()
+    out = {'candidates': res['candidates'].tolist(), 'n candidates': int(len(res['candidates'])),
+           'goal gain: median, 90th percentile, max': rnd(np.percentile(res['gain'], [50, 90, 100])),
+           "candidates' goal gains": rnd(res['gain'][res['candidates']]),
+           'concentration of beta^2, top 5% / 10% (trained, twin, random)': rnd(res['concentration'])}
+    if 'gain_untrained' in res:
+        out['twin goal gain: median, 90th percentile, max'] = rnd(np.percentile(res['gain_untrained'], [50, 90, 100]))
+    if 'on_off' in res:
+        out['leaky on/off units'] = res['on_off'].tolist()
+    for key in sorted(k for k in res if k.startswith('residual_')):
+        out[key + ' (balanced accuracy: all, legs 3-5, 6-11, 12+)'] = rnd(res[key])
+    at = np.array([5, 9, 11, 13, 20, 40])
+    for key in sorted(k for k in res if k.startswith('course_')):
+        out[key + ' (offsets -5, -1, 1, 3, 10, 30)'] = rnd(res[key][0][at], 2)
+    if 'flow_names' in res:
+        names = [str(n) for n in res['flow_names']]
+        for key in sorted(k for k in res if k.startswith('flows_')):
+            out[key] = dict(zip(names, rnd(res[key], 2)))
+    for key in sorted(k for k in res if k.startswith('swap_') and k.endswith('_rule')):
+        r = res[key]
+        out[key + ' (ABC back directly, on directly; AB on directly, stall)'] = rnd([r[1][1], r[1][2], r[0][2], r[0][3]], 2)
+    return out
+
+
+def _set_units(h, units, values):
+    """A copy of h (n, N) with the given units set to values"""
+    h = np.array(h, copy=True)
+    h[:, units] = values
+    return h
+
+
+def summarise_axes(res):
+    """Headline numbers of the projection test: for each axis and setting, the rule after the fourth
+    reward by period (AB, ABC) and its change from intact, with known legs (agents) or accuracy (observers)"""
+    rnd = lambda v, d=3: np.round(np.asarray(v, dtype=float), d).tolist()
+    watcher = 'axes_intact_accuracy' in res
+    cols = ('P back', 'P on', 'n') if watcher else ('P back', 'P back directly', 'P on directly', 'P none in 40 steps', 'steps', 'n')
+    out = {'rule columns': list(cols), 'axes': [str(n) for n in res['axis_names']], 'axis norms': rnd(res['axis_norms']),
+           "share of the period axis's squared norm outside the planes": round(float(res['share_outside']), 3)}
+    intact = res['axes_intact_rule']
+    for key in sorted(k for k in res if k.startswith('axes_') and k.endswith('_rule')):
+        name = key[len('axes_'):-len('_rule')]
+        other = res[key.replace('_rule', '_accuracy' if watcher else '_known')]
+        out[name] = {'rule (AB, ABC)': rnd(res[key]), 'change from intact': rnd(res[key][:, :len(cols) - 1] - intact[:, :len(cols) - 1]),
+                     'accuracy' if watcher else 'known legs': rnd(other)}
+    return out
+
+
 def summarise_structure(res, a=2, b=3):
     """Headline numbers of the task-structure GLM and the context swap"""
     rnd = lambda v, d=3: np.round(np.asarray(v, dtype=float), d).tolist()
@@ -884,6 +1189,11 @@ def parse_args(argv=None):
     parser.add_argument('--event', action='store_true', help='stage C instead: the step that tells AB from ABC')
     parser.add_argument('--gating', action='store_true', help='the gating analysis instead (GRUs)')
     parser.add_argument('--structure', action='store_true', help="the poster's task-structure GLM instead")
+    parser.add_argument('--control', action='store_true',
+                        help='the rest of the control-unit tests: units, a lasting code, the chain, flows, swaps')
+    parser.add_argument('--gain_max', type=float, default=0.01, help="--control: a goal-free unit's largest goal gain")
+    parser.add_argument('--axes', action='store_true',
+                        help="the period's population code set to the other period's level, own and anti, from reward 3")
     parser.add_argument('--performance', action='store_true',
                         help="with --structure: the tag's tuned fractions against the nets' performance")
     parser.add_argument('--ablation', action='store_true',
@@ -911,14 +1221,24 @@ if __name__ == '__main__':
     paths = return_paths()
     settings = dict(n_samples=args.n_samples, n_splits=args.n_splits, n_boot=args.n_boot, n_shuffle=args.n_shuffle,
                     n_perm=args.n_perm, n_rot=args.n_rot)
-    stage = ('periods_mechanism' if args.mechanism else 'periods_event' if args.event else
+    stage = ('periods_control' if args.control else 'periods_axes' if args.axes else 'periods_mechanism' if args.mechanism else 'periods_event' if args.event else
              'periods_gating' if args.gating else 'periods_structure_ablation' if args.structure and args.ablation else
              'periods_structure' if args.structure else 'periods')
     for mode in args.planted:
         out = paths['results'] / f'{stage}_planted_{mode}_{args.tag}'
         if out.with_suffix('.npz').exists():
             raise FileExistsError(f'{out}.npz exists; results are never overwritten')
-        if args.structure:
+        if args.control:
+            agent, train, test, maze = route_records(**PLANTED_ROUTE[mode])
+            structure = dict(np.load(paths['results'] / f'periods_structure_planted_{mode}_v2.npz', allow_pickle=True))
+            res = control_stage(agent, {}, train, test, maze, structure, gain_max=args.gain_max, n_random=args.n_random)
+        elif args.axes:
+            agent, train, test, maze = route_records(**PLANTED_ROUTE[mode])
+            res = control_axes(agent, {}, train, test, maze, n_random=args.n_random)
+        elif args.structure and mode in PLANTED_ROUTE:                 # acting, so its swap reruns too
+            agent, train, test, maze = route_records(**PLANTED_ROUTE[mode])
+            res = structure_analysis(agent, {}, train, test, maze, n_shuffle=args.n_shuffle)
+        elif args.structure:
             cell, train, test, maze, X = planted_records(*PLANTED_STRUCTURE[mode])
             res = structure_analysis(Planted(cell), {}, train, test, maze, n_shuffle=args.n_shuffle)
         elif args.event or args.gating:
@@ -935,8 +1255,9 @@ if __name__ == '__main__':
         else:
             res = planted(mode, **settings)
         np.savez_compressed(out.with_suffix('.npz'), **res)
-        summary = (summarise_mechanism(res) if args.mechanism else summarise_event(res) if args.event else
-                   summarise_gating(res, maze['n_places']) if args.gating else
+        summary = (summarise_control(res) if args.control else summarise_axes(res) if args.axes else
+                   summarise_mechanism(res) if args.mechanism else
+                   summarise_event(res) if args.event else summarise_gating(res, maze['n_places']) if args.gating else
                    summarise_structure(res) if args.structure else summarise(res))
         with open(out.with_suffix('.json'), 'w') as f:
             json.dump(summary, f, indent=1)
@@ -962,7 +1283,7 @@ if __name__ == '__main__':
         found = sorted(paths['results'].glob(f'{stage}_*_{args.tag}.npz'))
         load = lambda f: dict(np.load(f, allow_pickle=True))
         planted_results = {m: load(paths['results'] / f'{stage}_planted_{m}_{args.tag}.npz')
-                           for m in (PLANTED_EVENT if args.event or args.gating else
+                           for m in (PLANTED_ROUTE if args.axes or args.control else PLANTED_EVENT if args.event or args.gating else
                                      PLANTED_STRUCTURE if args.structure else PLANTED)
                            if (paths['results'] / f'{stage}_planted_{m}_{args.tag}.npz').exists()}
         order = ('dagger', 'rl', 'window', 'stateful')
@@ -971,7 +1292,13 @@ if __name__ == '__main__':
                       key=lambda f: (order.index(run_of(f).split('_')[0]), f.name))
         results = {run_of(f): load(f) for f in nets}
         stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M')
-        if args.mechanism:
+        if args.control:
+            from taskspace_rnns.plotting import plot_control_stage
+            figures = (('control', plot_control_stage(results, planted_results)),)
+        elif args.axes:
+            from taskspace_rnns.plotting import plot_axes_test
+            figures = (('axes', plot_axes_test(results, planted_results)),)
+        elif args.mechanism:
             from taskspace_rnns.plotting import plot_period_blocks, plot_period_lesions
             figures = (('blocks', plot_period_blocks(results, planted_results)), ('lesions', plot_period_lesions(results)))
         elif args.event:
@@ -1017,7 +1344,14 @@ if __name__ == '__main__':
         agent.eval()
         objective = run_args.get('objective')
         train, test = recording(run_dir, objective, 'train'), recording(run_dir, objective)
-        if args.event:
+        if args.control:
+            structure = dict(np.load(paths['results'] / f'periods_structure_{Path(run_dir).name}_v2.npz', allow_pickle=True))
+            untrained = recording(run_dir, objective, 'train', untrained=True), recording(run_dir, objective, untrained=True)
+            res = control_stage(agent, run_args, train, test, maze, structure, untrained, gain_max=args.gain_max,
+                                n_random=args.n_random)
+        elif args.axes:
+            res = control_axes(agent, run_args, train, test, maze, n_random=args.n_random)
+        elif args.event:
             res = event_analysis(agent, run_args, train, test, maze, args.n_random)
         elif args.gating:
             res = gating_analysis(agent, run_args, train, test, maze, n_samples=args.n_samples, n_random=args.n_random)
@@ -1042,7 +1376,8 @@ if __name__ == '__main__':
         np.savez_compressed(out.with_suffix('.npz'), **res)
         stage_a = paths['results'] / f'periods_{Path(run_dir).name}_v2.npz'             # its units' period tuning
         units_p = np.load(stage_a)['units_p'] if stage_a.exists() else None
-        summary = (summarise_mechanism(res) if args.mechanism else summarise_event(res) if args.event else
+        summary = (summarise_control(res) if args.control else summarise_axes(res) if args.axes else
+                   summarise_mechanism(res) if args.mechanism else summarise_event(res) if args.event else
                    summarise_gating(res, maze['n_places'], units_p=units_p) if args.gating else
                    summarise_structure_ablation(res) if args.structure and args.ablation else
                    summarise_structure(res) if args.structure else summarise(res))

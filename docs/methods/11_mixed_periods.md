@@ -1,9 +1,14 @@
 # 11. Two loop lengths in one network (ABC/AB)
 
-**Status:** used on 31 C4 nets. First on 15 at 128 units: DAgger GRUs and LSTMs at 57 and 112
+**Status:** used on 38 C4 nets. First on 15 at 128 units: DAgger GRUs and LSTMs at 57 and 112
 training loops, RL GRUs and LSTMs at 112, and three observers, window GRU s2 and s3 and stateful GRU
 s2, as nets that never act. Then on the 16 size and curriculum nets, DAgger and RL GRUs in seeds 2
 and 3: at 64, 256 and 512 units, and at 128 units started from the weights of ABC-only specialists.
+Then, 2026-10-26, on the 7 leaky nets that pass both periods: DAgger leaky at 57 and 112 loops, s2 and
+s3, window leaky s2 and s3, stateful leaky s3; the gating clamps and the context swap, until then on GRU
+agents only, now run on any agent whose state is its activity.
+- Control units after full information, 2026-10-26: a planted router, the outcome that reads it, and
+  what the context swap and the population flip could see (below).
 - Stage A, shared or separate, 2026-10-15; readouts that need no separate planes added 2026-10-16
   (v2).
 - Stage B, the mechanism by period, 2026-10-16.
@@ -346,7 +351,7 @@ their memory is in $c$, which has no planes.
   - with stage A's p per unit, the shares with a period offset or a change of goal tuning, against
     all units;
   - their update and reset gates in each condition, against all units.
-- **Clamps** (agents; `ClampHook`, `EventHook('clamp')`, `gating_clamps`): from the end of each
+- **Clamps** (GRU agents, and since 2026-10-26 leaky agents; `ClampHook`, `EventHook('clamp')`, `gating_clamps`): from the end of each
   episode's first lap, in paired reruns, the top $k$ units are set to the other condition's mean:
   - F1: in the state entering each reward step (AB's episodes get ABC's mean, ABC's AB's);
   - F3: in the state entering each hold step, likewise;
@@ -410,7 +415,7 @@ session's residual rate, AB's sessions against ABC's.
   - That shift is the same regressor as a context offset, under either design.
   - The planted cell without a context (below) is tuned in 70–80% of its units for this reason
     alone.
-- **The context swap** (GRU agents; `structure_swap`, `StructureHook`): from each episode's third
+- **The context swap** (GRU agents, and since 2026-10-26 leaky agents; `structure_swap`, `StructureHook`): from each episode's third
   reward on, at every step, in paired reruns of the held-out episodes with 1/6 random moves.
   - **Units:** the k units of largest |β| (goals design; k = 5, 10, 20, and all tuned units if no
     more than a third), clamped to the other period's mean ('swap') or to their own ('own'). The
@@ -453,6 +458,110 @@ session's residual rate, AB's sessions against ABC's.
   - and an exact p over the 13,824 orders within the strata of arm and training loops (DAgger 112,
     DAgger 57, RL 112, four nets each; `stratified_test`), which drive both sides.
   - Outputs: r1 and r2 sampled the within-strata orders (an argument slip); r3 is exact.
+
+## Control units after full information (2026-10-26)
+
+**The question** (Adam, 2026-10-26): once the net knows the period, from the third reward on, does a subset of
+units set it, as in a colleague's ReLU RNN for loops of different lengths, where units coding the length excite
+extra subspaces and so route the items the long way? Three readings: control units (a few units carry the period
+and set the route); a control direction (the same, spread over many units); or the period held in the conveyor's
+contents, with no separate control.
+
+**A planted router** (`synthetic.PlantedRouteCell`, `PlantedRouteAgent`). Built to give the tests a known answer
+through the reruns, which had no synthetic gate before.
+- Three planes S0 ('now'), S1, S2 hold goal coordinates. The cell is never told the period. At t*, the first
+  arrival at A after the second reward, the goal held in 'now' is reached and is rewarded (AB) or not (ABC). The
+  cell then writes the period once into latch units, 4 per period, which hold it.
+- At each reward the latch sets the route: S0 ← w S1 + (1 − w) S2 and S2 ← the place, with w = relu(L_ABC − L_AB)
+  read from the state at t − 1. route='skip': S1 ← w S2, so ABC runs its goals through S1 and AB leaves S1 empty,
+  the colleague's extra subspace. route='recency': S1 ← S2, so both periods fill every plane, as the nets do.
+- At t* in ABC the planes take ABC's order for the search for C: S0 empty, S1 = A, S2 = B.
+- aligned=True puts the latch on single units; aligned=False on random directions, spread over all units.
+- control='content' (with 'skip') has no latch: w = clip(2|S1| − 0.5, 0, 1), the period held by whether S1 holds a
+  goal.
+- Place units hold the input place, visited units the nodes seen since the last reward; the rest of the state
+  decays by half and is driven by a random embedding of the input.
+- `PlantedRouteAgent` adds a head that steps along a shortest path to the node in S0, or, when S0 is empty, to the
+  nearest node not visited since the last reward. `run_periods.route_records` records it acting on all held-out
+  loops (240 AB, 242 ABC episodes) and level new's training loops, with 1/6 random moves, seeded.
+
+**The outcome** (`periods.rule_after`). For each episode, the first reward whose input step comes after the onset
+of a manipulation (the third reward's for clamps from reward 3, `third_reward_onset`). With X the goal just reached,
+Y the goal before it and Z the next in the loop: which other goal is reached first within 40 steps, and whether
+directly, in `dist[X, ·]` steps. AB's rule goes back to Y (in AB, Y = Z); ABC's goes on to Z. Left out: ABC rewards
+after which one rule's shortest path passes the other's goal. `rule_rates`, the context swap's outcome, pools the
+rewards at B and cannot see a router: in ABC its switch shows after A, and it then stalls at a goal that is not
+rewarded.
+
+**Setting a projection** (`periods.AxisHook`). From the third reward on, at every step, the state's projection on
+an axis is set to a value per period: the other period's mean (swap), its own (own), or 2·own − other (anti).
+StructureHook's 'flip' mirrors the projection at every step instead, which undoes itself on a code the cell keeps:
+the next step mirrors the kept value back.
+
+**Calibration** (log 2026-10-26 evening; old test `data/results/periods_structure_planted_route_*_v2`, new outcome
+`data/results/control_calibration_2026-10-26`). ABC's P(back, directly) after the fourth reward, intact 0.05:
+
+| router | top-10 \|β\| units: swap / own / anti | period axis set to other / own / anti | axis mirrored | matched axes set |
+|---|---|---|---|---|
+| recency, latch on units | 0.87 / 0.05 / 0.05 | 0.87 / 0.05 / 0.05 | 0.13 | 0.21–0.24 |
+| skip, latch on units | 0.85 / 0.08 / 0.17 | 0.87 / 0.15 / 0.30 | 0.13 | 0.45–0.55 |
+| recency, latch spread | 0.67 / 0.08 / 0.07 | 0.87 / 0.05 / 0.05 | 0.13 | 0.08–0.09 |
+| skip, contents only | 0.21 / 0.13 / 0.29 | 0.54 / 0.20 / 0.30 | 0.08 | 0.07–0.25 |
+
+- The context swap's own measure: swap − own +0.81 in the aligned routers, +0.60 spread, +0.28 contents only.
+- The population flip scores 0.07–0.35 against 0.09–0.78 for 5 matched axes, beyond them in no router.
+- A switch by a period-axis setting is not proof of control: the contents-only router is half switched. The units or
+  axis must also carry no goal identity.
+- Matched axes are no clean null when the control lies among the top principal axes; the decisive comparison is the
+  same axis set to the other period against own and anti.
+- Deltas rolled within the clamped set, or given random signs, switch an 8-unit latch read as a contrast in some
+  draws: they are not controls.
+
+**The projection test** (`run_periods.py --axes`, `control_axes`; 2026-10-27).
+- Axes, from the training loops' steps from the third reward on: the context swap's sustained period axis, ABC's mean
+  minus AB's with each input combination's mean removed ('whole'); its part outside the span of both periods' frame
+  planes (`plane_span`); its part inside. An LSTM's axes lie in its whole state, [h | c].
+- Settings, from the third reward on, at every step: the other period's mean projection, its own, or anti; 5 axes of
+  the whole axis's variance in the top 20 principal axes (`matched_axes(cov=True)`, the variances from the
+  covariance) set to the other period's; the whole axis mirrored at every step, as the context swap did.
+- Agents rerun in pairs (`AxisHook`); observers are driven offline on the recorded oracle walk (`axis_states`; the
+  drive gives back the recorded accuracy within 0.0001).
+- Outcomes: `rule_after` for agents, and known legs; `prediction_after` for observers: the next-reward head's choice
+  right after the fourth reward, back or on.
+- A switch: the other period's level raises ABC's P(back, directly) above own by at least half the routers' +0.82,
+  anti stays within 0.1 of own, and the rise beats every matched axis.
+
+**The control stage** (`run_periods.py --control`, `control_stage`; 2026-10-27). On the steps from the third reward
+on, with the net's task-structure results (`periods_structure_<run>_v2`) and its untrained twin:
+- **Units.** `goal_gain`: the held-out R² that the goals ahead add to the period and the third of the leg ('goals'
+  design against 'poster', both with the period's column). Candidate control units: tuned in the 'goals' design
+  (p < 0.05), the same sign in every bin of legs, goal gain below 0.01 (the routers' latch units 0.0026, their other
+  units a median 0.36). Concentration: the top 5% of units' share of the squared period coefficients, trained, twin
+  and a random direction. Leaky cells: units silent (below 0.01) on 0.9 of one period's steps and active on half the
+  other's.
+- **A lasting code.** `residual_period`: the period decoded by a logistic trained on the training loops and tested
+  on the held-out loops, from the activity minus the 'goals' design fitted without the period (the input-combination
+  means, the goals ahead in each period's own centred blocks, the third of the leg), whole, inside and outside the
+  planes; balanced accuracy overall and by bin of legs. `axis_course`: the whole axis and its outside part around t*,
+  on a scale from AB's level (0) to ABC's (1) from the third reward on. Each for the net and its twin, each on its own
+  axes.
+- **The chain.** `chain_decoding`: stage A's rank decoders, each period's goal j ahead trained on its training loops,
+  read every held-out step from the third reward on, by bin of legs and third of the leg, both directions.
+- **Flows** (cells whose state is their activity). `edited_flows`: `CONTROL_FLOWS` (FLOWS and now←next+1, AB's route
+  in the router) at up to 1,000 held-out reward steps of each period from the third reward on, in ABC's training-loop
+  frame and maze coordinates, recorded, and with the previous state's whole or outside axis, or the candidates, set to
+  the other period's level, own or anti; 5 matched axes set to the other's. The observers' maze frames are
+  ill-conditioned (their 'now' planes are nearly one-dimensional), so their flows are not read.
+- **Swaps** (agents). The candidates and the 10 units of largest |t| set from the third reward on to the other
+  period's mean, own and anti (`StructureHook`; an LSTM's h and c), against 3 matched sets and the most plane-loaded
+  units; `rule_after` and known legs.
+
+Through the same stage the routers give (the gate): candidates 8 and 10 with the latch on units, 3 spread, 2 in the
+contents; the candidates' swap 0.87 with the latch on units against 0.05–0.07 for the others, own and anti 0.05; the
+top 5% share 0.74 with the latch on units, 0.13–0.14 otherwise; the period decoded with the contents out 1.00 in all
+four (0.70 outside the planes in the contents router); the flows' switch fraction 1.00 latched, 0.46 in the contents.
+Only the candidates' swap tells control units from the rest; a lasting code is found when the period is held in the
+contents alone.
 
 ## Synthetic checks
 
@@ -595,6 +704,7 @@ never coded as empty.
 | gating | `periods.FLOWS`, `projector`, `flow_gain`, `pair_samples`, `flow_attribution`, `gate_weights`, `ClampHook`, `matched_units`, `gating_synthesis`, `lstm_gates`; runner `gating_analysis`, `gating_clamps` |
 | planted event and gate cells | `synthetic.PlantedEventCell`, `synthetic.event_context`; runner `event_records`, `PLANTED_EVENT` |
 | task structure | `periods.known_mask`, `structure_design`, `structure_units`, `loop_test`, `structure_trace`, `StructureHook`, `rule_rates`, `pooled_levels`, `clamped_states`, `watching_accuracy`; `synthetic.PlantedPeriodCell(context=...)`; runner `structure_analysis`, `structure_swap`, `structure_ablation`, `structure_performance`, `stratified_test`, `summarise_structure`, `summarise_structure_ablation`, `PLANTED_STRUCTURE`; `evaluate.late_scores` |
+| control units | `synthetic.PlantedRouteCell`, `RouteHead`, `PlantedRouteAgent`, `ROUTES`; `periods.AxisHook`, `reward_inputs`, `third_reward_onset`, `rule_after`, `axis_states`, `prediction_after`, `matched_axes(cov=True)`, `CONTROL_FLOWS`, `goal_gain`, `chain_decoding`, `residual_period`, `axis_course`, `edited_flows`; runner `route_records`, `PLANTED_ROUTE`, `control_axes`, `summarise_axes`, `control_stage`, `summarise_control` (`--structure`, `--axes`, `--control`, each with `--planted route_recency route_skip route_recency_rotated route_skip_content`); figures `plotting.plot_axes_test`, `plot_control_stage` |
 | untrained net | `rollout.untrained_record`, `rollout.drive_states`; `rollout.py <run> --untrained [--split train]` writes `<recording>_untrained.npz` |
 | figures | `plotting.plot_periods_summary`, `plot_periods_transfer`, `plot_period_blocks`, `plot_period_lesions`, `plot_event_summary`, `plot_gating`, `plot_structure_glm`, `plot_structure_units`, `plot_structure_examples`, `plot_structure_performance`, `plot_structure_ablation`, saved in `figures/mixed_periods/` |
 | tests | `tests/test_mixed_periods.py` |
@@ -617,8 +727,12 @@ python -m taskspace_rnns.run_periods --structure --planted context no_context --
 python -m taskspace_rnns.run_periods --figure --structure --tag v2
 python -m taskspace_rnns.run_periods --structure --performance --tag v2
 python -m taskspace_rnns.run_periods trained_models/<run> --structure --ablation --tag v1; python -m taskspace_rnns.run_periods --figure --structure --ablation --tag v1
+python -m taskspace_rnns.run_periods --structure --planted route_recency route_skip route_recency_rotated route_skip_content --tag v2
+python -m taskspace_rnns.run_periods trained_models/<run> --axes --tag v1; python -m taskspace_rnns.run_periods --figure --axes --tag v1
+python -m taskspace_rnns.run_periods trained_models/<run> --control --tag v1; python -m taskspace_rnns.run_periods --figure --control --tag v1
 ```
 
-Current tags, over the 31 nets: stage A v2 and stage B v2, with 6 planted modes each; stage C v3, on
+Control units (2026-10-26/27): the routers' context swap v2, the projection test v1 and the control stage v1, on 33
+nets and the 4 routers. Current tags, over the 31 nets: stage A v2 and stage B v2, with 6 planted modes each; stage C v3, on
 the 28 agents and the 3 planted modes; gating v3, with v3b for 12 size and curriculum nets; task
 structure v2; the ablation v1.

@@ -2502,6 +2502,168 @@ def plot_structure_ablation(results):
     return fig
 
 
+ROUTE_STYLE = {'route_recency': '-', 'route_skip': '--', 'route_recency_rotated': ':', 'route_skip_content': '-.'}
+ROUTE_NAMES = {'route_recency': 'router, latch on units', 'route_skip': 'router, latch on units, extra plane',
+               'route_recency_rotated': 'router, latch spread over units', 'route_skip_content': 'router, period in the contents'}
+
+
+def plot_axes_test(results, planted=None):
+    """
+    The period's population code set from the third reward on (run_periods.py --axes): the context swap's
+    sustained period axis ('whole'), its part outside the frame planes and inside, set to the other
+    period's mean projection, to its own, or to anti (2 own - other); 5 matched axes set to the other's
+    (mean, bars their range); the whole axis mirrored at every step, as the context swap did. One point per
+    net (colour: arm; marker: cell); the planted routers through the same stage as grey lines.
+      a-b. agents, ABC after the fourth reward: P(back to the goal before, directly), AB's rule
+      c.   agents, ABC: P(on to the next goal, directly), ABC's rule: a switch lowers it, so does disruption
+      d.   agents, AB: P(on to the other goal, directly): AB's rule
+      e-f. observers: the next-reward head right after the fourth reward, ABC's P(back) and AB's P(on)
+    """
+    setup_style()
+    whole = [('intact', 'intact'), ('own', 'kept_own'), ('anti', 'kept_anti'), ('other', 'kept_other'),
+             ('mirrored', 'kept_flip'), ('matched', 'matched')]
+    parts = [('outside: own', 'outside_own'), ('outside: anti', 'outside_anti'), ('outside: other', 'outside_other'),
+             ('inside: own', 'inside_own'), ('inside: anti', 'inside_anti'), ('inside: other', 'inside_other')]
+
+    def values(res, entries, P, col):
+        rows = []
+        for _, key in entries:
+            if key == 'matched':
+                v = np.array([res[f'axes_matched{j}_other_rule'][P][col] for j in range(5) if f'axes_matched{j}_other_rule' in res])
+                rows.append((v.mean(), v.min(), v.max()) if len(v) else (np.nan,) * 3)
+            else:
+                v = res[f'axes_{key}_rule'][P][col] if f'axes_{key}_rule' in res else np.nan
+                rows.append((v, v, v))
+        return np.array(rows).T
+    agents = {r: v for r, v in results.items() if 'axes_intact_known' in v}
+    observers = {r: v for r, v in results.items() if 'axes_intact_accuracy' in v}
+    fig, axes = plt.subplots(2, 3, figsize=(10.5, 7.2))
+    panels = [(axes[0, 0], agents, whole, 1, 1, 'a. agents, ABC: P(back, directly), AB\'s rule; whole axis'),
+              (axes[0, 1], agents, parts, 1, 1, 'b. the same, its part outside / inside the planes'),
+              (axes[0, 2], agents, whole, 1, 2, 'c. agents, ABC: P(on, directly), ABC\'s rule'),
+              (axes[1, 0], agents, whole, 0, 2, 'd. agents, AB: P(on, directly), AB\'s rule'),
+              (axes[1, 1], observers, whole[:4] + [whole[5]] + parts[2::3], 1, 0, 'e. observers, ABC: P(predicts back)'),
+              (axes[1, 2], observers, whole[:4] + [whole[5]], 0, 1, 'f. observers, AB: P(predicts on)')]
+    for ax, nets, entries, P, col, title in panels:
+        if nets:
+            net_points(ax, nets, lambda run, nets=nets, e=entries, P=P, col=col: values(nets[run], e, P, col)[0], entries,
+                       errors=lambda run, nets=nets, e=entries, P=P, col=col: values(nets[run], e, P, col)[1:])
+        if nets is agents:
+            planted_ticks(ax, planted, lambda res, e=entries, P=P, col=col: values(res, e, P, col)[0], entries, ROUTE_STYLE)
+        ax.set_ylim(-0.03, 1.03)
+        ax.tick_params(axis='x', labelsize=6, labelrotation=45)
+        ax.set_ylabel('probability')
+        ax.set_title(title, fontsize=7, loc='left')
+    handles = [plt.Line2D([], [], color=ARM_COLORS[a], marker='o', lw=0, ms=4, label=ARM_NAMES[a])
+               for a in ARM_COLORS if any(r.startswith(a + '_') for r in results)]
+    handles += [plt.Line2D([], [], color=NEUTRAL['agent'], marker=CELL_MARKERS[c], lw=0, ms=4,
+                           mfc=NEUTRAL['agent'] if c == 'gru' else 'white', label=GEN_CELL_NAMES[c]) for c in ('gru', 'lstm', 'leaky')]
+    handles += [plt.Line2D([], [], color=NEUTRAL['reference'], ls=ROUTE_STYLE[m], lw=0.8, label=ROUTE_NAMES[m]) for m in (planted or {})]
+    fig.legend(handles=handles, loc='lower center', ncol=5, frameon=False, fontsize=7)
+    fig.suptitle(f'The period axis set from the third reward on: {len(agents)} agents, {len(observers)} observers; held-out loops, '
+                 f'6 AB and 22 ABC (240 and 242 episodes); trained on 22 AB and 35 or 90 ABC loops', fontsize=8)
+    fig.subplots_adjust(left=0.07, right=0.99, top=0.93, bottom=0.2, wspace=0.3, hspace=0.6)
+    return fig
+
+
+def plot_control_stage(results, planted=None):
+    """
+    The control stage (run_periods.py --control), one point per net (colour: arm; marker: cell), the planted
+    routers through the same stage as grey lines:
+      a. a lasting period code: the period decoded from the steps from the third reward on once the inputs and the
+         goals ahead are out (balanced accuracy), whole and its part outside the planes, trained and untrained twin
+      b. on few units? the top 5% of units' share of the period coefficients' squares, trained, twin, a random
+         direction; and the number of candidate control units (tuned, steady, goal gain below 0.01)
+      c. the period axis around t*, ABC's episodes: 0 is AB's level from the third reward on, 1 ABC's
+      d. the flows at ABC's reward steps: 'now' from 'next' (ABC's route) and from next+1 (AB's in the router),
+         recorded and with the period axis set to AB's level, its own, anti (agents: the observers' 'now' planes are
+         nearly one-dimensional, so their maze frames are ill-conditioned, methods 11)
+      e. the swaps: ABC's P(back to the goal before, directly) after the fourth reward, the 10 units of largest
+         |beta| and the candidates set to AB's mean, own, anti; matched units and the most plane-loaded
+      f. the chain: ABC's decoders on AB's held-out steps (legs 6-11, mean over thirds): next+1 reading AB's goal
+         just reached, 'now' reading AB's 'now', trained and twin
+    """
+    setup_style()
+    get = lambda res, key, default=np.nan: res[key] if key in res else default
+
+    def lasting(res):
+        return np.array([float(get(res, f'residual_{w}_{p}', [np.nan])[0]) for p in ('whole', 'outside') for w in ('trained', 'untrained')])
+
+    def concentration(res):
+        return np.array(list(res['concentration'][0]) + [len(res['candidates']) / res['gain'].shape[0]])
+
+    def flows(res):
+        if 'flow_names' not in res:
+            return np.full(8, np.nan)
+        names = [str(n) for n in res['flow_names']]
+        i, j = names.index('now<-next'), names.index('now<-next+1')
+        return np.array([res[f'flows_3_{k}'][f] for f in (i, j) for k in ('recorded', 'whole_other', 'whole_own', 'whole_anti')])
+
+    def swaps(res):
+        v = [get(res, 'swap_intact_rule', np.full((2, 6), np.nan))[1][1]]
+        for s in ('top10', 'candidates'):
+            v += [get(res, f'swap_{s}_top_{m}_rule', np.full((2, 6), np.nan))[1][1] for m in ('other', 'own', 'anti')]
+        matched = [get(res, f'swap_top10_matched{j}_other_rule', np.full((2, 6), np.nan))[1][1] for j in range(3)]
+        return np.array(v + [np.nanmean(matched), get(res, 'swap_top10_loading_other_rule', np.full((2, 6), np.nan))[1][1]])
+
+    def chain(res):
+        out = []
+        for w in ('trained', 'untrained'):
+            c = get(res, f'chain_{w}_3_2', None)
+            out += [np.nan, np.nan] if c is None else [np.nanmean(c[1][:, 2, 1]), np.nanmean(c[1][:, 0, 0])]
+        return np.array(out)
+    panels = [
+        ('a. a lasting period code, contents out', lasting,
+         [('whole\ntrained', 0), ('whole\ntwin', 1), ('outside\ntrained', 2), ('outside\ntwin', 3)], 'balanced accuracy'),
+        ('b. on few units?', concentration,
+         [('top 5%\ntrained', 0), ('top 5%\ntwin', 1), ('top 5%\nrandom', 2), ('candidates /\nunits', 3)], 'share'),
+        None,
+        ('d. ABC reward steps: now<-next, now<-next+1', flows,
+         [(f'{f}\n{k}', i) for i, (f, k) in enumerate((f, k) for f in ('next', 'next+1') for k in ('recorded', 'AB level', 'own', 'anti'))],
+         'gain, maze frame'),
+        ('e. swaps: ABC P(back, directly)', swaps,
+         [(lab, i) for i, lab in enumerate(['intact', 'top10\nAB mean', 'top10\nown', 'top10\nanti', 'cand.\nAB mean', 'cand.\nown',
+                                            'cand.\nanti', 'matched', 'loaded'])], 'probability'),
+        ('f. the chain: ABC decoders on AB, legs 6-11', chain,
+         [('next+1 reads\nAB next, trained', 0), ('now reads\nAB now, trained', 1), ('next+1 reads\nAB next, twin', 2),
+          ('now reads\nAB now, twin', 3)], 'P(decoded)')]
+    fig, axes = plt.subplots(2, 3, figsize=(10.5, 7.4))
+    for ax, panel in zip(axes.flat, panels):
+        if panel is None:
+            continue
+        title, fn, entries, ylabel = panel
+        nets = {r: v for r, v in results.items() if not (fn is flows and r.startswith(('window', 'stateful')))}
+        net_points(ax, nets, lambda run, fn=fn: fn(results[run]), entries)                # observers' frames are ill-conditioned
+        planted_ticks(ax, planted, fn, entries, ROUTE_STYLE)
+        ax.tick_params(axis='x', labelsize=5.5)
+        ax.set_ylabel(ylabel)
+        ax.set_title(title, fontsize=7, loc='left')
+    ax = axes[0, 2]
+    offsets = np.arange(-10, 61)
+    for run, res in results.items():
+        if 'course_trained_whole_3' in res:
+            ax.plot(offsets, res['course_trained_whole_3'][0], color=net_style(run)[0], lw=0.5, alpha=0.6)
+    for mode, res in (planted or {}).items():
+        if 'course_trained_whole_3' in res:
+            ax.plot(offsets, res['course_trained_whole_3'][0], color=NEUTRAL['reference'], ls=ROUTE_STYLE[mode], lw=1)
+    ax.axvline(0, color=NEUTRAL['maze'], lw=0.5)
+    ax.axhline(0, color=NEUTRAL['maze'], lw=0.5)
+    ax.axhline(1, color=NEUTRAL['maze'], lw=0.5)
+    ax.set_xlabel('steps from t*')
+    ax.set_ylabel('position on the period axis')
+    ax.set_title('c. ABC episodes around t*: 0 AB\'s level, 1 ABC\'s', fontsize=7, loc='left')
+    handles = [plt.Line2D([], [], color=ARM_COLORS[a], marker='o', lw=0, ms=4, label=ARM_NAMES[a])
+               for a in ARM_COLORS if any(r.startswith(a + '_') for r in results)]
+    handles += [plt.Line2D([], [], color=NEUTRAL['agent'], marker=CELL_MARKERS[c], lw=0, ms=4,
+                           mfc=NEUTRAL['agent'] if c == 'gru' else 'white', label=GEN_CELL_NAMES[c]) for c in ('gru', 'lstm', 'leaky')]
+    handles += [plt.Line2D([], [], color=NEUTRAL['reference'], ls=ROUTE_STYLE[m], lw=0.8, label=ROUTE_NAMES[m]) for m in (planted or {})]
+    fig.legend(handles=handles, loc='lower center', ncol=5, frameon=False, fontsize=7)
+    fig.suptitle(f'Control units after full information: {len(results)} nets beside their untrained twins; held-out loops, 6 AB and '
+                 f'22 ABC (240 and 242 episodes); trained on 22 AB and 35 or 90 ABC loops', fontsize=8)
+    fig.subplots_adjust(left=0.07, right=0.99, top=0.93, bottom=0.2, wspace=0.3, hspace=0.75)
+    return fig
+
+
 # figure kinds and the subfolder of figures/ each one is saved in
 FIGURE_DIRS = {'curves': 'training_curves', 'train_vs_heldout': 'train_vs_heldout',
                'supervised': 'supervised_curves', 'periods': 'period_curves', 'pass_rates': 'pass_rates'}

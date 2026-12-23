@@ -34,6 +34,10 @@ The same for loops of two periods (PlantedPeriodCell, periods.py's gate): a conv
 whose planes are shared by the periods, aligned at the goal just reached, separate, or half shared.
 PlantedEventCell is told the period only at the step that reveals it (stage C's gate), and can gate
 its reward shift with a unit (the gating analysis's gate).
+
+PlantedRouteCell (the control-unit gate, 2026-10-26) works the period out itself at that step and keeps
+it in latch units that route the goals through an extra plane in ABC only, or (control='content')
+keeps it in what that plane holds; PlantedRouteAgent acts on it, so the reruns have a gate too.
 """
 # %%
 import numpy as np
@@ -487,3 +491,122 @@ class PlantedEventCell(Cell):
         rest = state - (state @ self.Q) @ self.Q.T
         out = planes.reshape(-1, 6) @ self.Q.T + 0.5 * rest + drive - (drive @ self.Q) @ self.Q.T
         return torch.cat([out[:, :-1], sign[:, None]], dim=1)
+
+
+ROUTES = ('recency', 'skip')
+
+
+class PlantedRouteCell(Cell):
+    """
+    A hand-built conveyor for AB and ABC that, like the nets, is never told the period: it reads it
+    from its own state at t*, the first arrival at A after the second reward, when the goal it holds
+    in 'now' is reached and is rewarded (AB) or not (ABC). It takes the agents' own input. Planes S0
+    ('now'), S1, S2 hold the maze coordinates of goals. At a reward the route is set by the period's
+    control, w (1 in ABC, 0 in AB and before t*):
+        S0 <- w S1 + (1 - w) S2, S2 <- the place, and
+        S1 <- w S2   route='skip': ABC runs its goals through S1, AB skips it (the colleague's extra
+                     subspace, used only by the longer loop)
+        S1 <- S2     route='recency': both periods fill every plane, as the nets do (stage A); the
+                     control only decides which plane feeds 'now'
+    At t* in ABC the planes take ABC's order for the search for C: S0 empty, S1 = A, S2 = B.
+    control='latch': w = relu(L_ABC - L_AB), from latch units, half for each period, written once at
+    t* and then held (aligned=True: single units, the last n_latch; else random directions).
+    control='content' (route 'skip' only): w = clip(2 |S1| - 0.5, 0, 1), the period kept by whether the
+    extra plane holds a goal, with no latch: the period in the contents (R3).
+    Place units hold the input place (so the previous one, a step on), visited units the nodes seen
+    since the last reward (the search). Planes, place and visited units lie along random orthonormal
+    directions; the rest of the state decays by half and is driven by a random embedding of the input,
+    as in PlantedConveyorCell.
+    """
+
+    def __init__(self, maze, n_in, route='recency', control='latch', aligned=True, n_latch=8, n_hidden=128, seed=0):
+        super().__init__()
+        assert route in ROUTES and control in ('latch', 'content') and not (control == 'content' and route != 'skip')
+        rng = np.random.default_rng(seed)
+        self.n_hidden = self.state_size = n_hidden
+        self.n_places, self.n_nodes, self.route, self.control, self.K = maze['n_places'], maze['n_nodes'], route, control, n_latch // 2
+        n_free = n_hidden - n_latch if aligned else n_hidden
+        n_axes = 6 + self.n_places + self.n_nodes + (0 if aligned else n_latch)
+        B = np.zeros((n_hidden, n_axes))
+        B[:n_free] = np.linalg.qr(rng.standard_normal((n_free, n_axes)))[0]
+        Q, Pi, V = B[:, :6], B[:, 6:6 + self.n_places], B[:, 6 + self.n_places:6 + self.n_places + self.n_nodes]
+        R = np.eye(n_hidden)[:, n_free:] if aligned else B[:, n_axes - n_latch:]
+        U = np.column_stack([Q, Pi, V, R])
+        rest = np.eye(n_hidden) - U @ U.T
+        rc = maze['coords'].astype(float)
+        xy = np.column_stack([rc[:, 1], -rc[:, 0]])
+        xy = (xy - xy[:self.n_nodes].mean(0)) / xy[:self.n_nodes].std() + 2.0   # no node codes as empty
+        xy[self.n_nodes:] = 0                                                    # the write: nodes only
+        E = rng.standard_normal((n_in, n_hidden)) / np.sqrt(n_in) @ rest
+        for name, value in (('Q', Q), ('Pi', Pi), ('V', V), ('R', R), ('rest', rest), ('E', E), ('place_xy', xy)):
+            self.register_buffer(name, torch.tensor(value, dtype=torch.float32))
+        self.anchor = nn.Parameter(torch.zeros(1))                     # init_state reads the device from a parameter
+
+    def parts(self, state):
+        """planes (b, 3, 2), latch (b, 2): L_AB, L_ABC, place (b, n_places), visited (b, n_nodes)"""
+        return ((state @ self.Q).reshape(-1, 3, 2), (state @ self.R).reshape(-1, 2, self.K).mean(-1),
+                state @ self.Pi, state @ self.V)
+
+    def step(self, x, state):
+        n, N = self.n_places, self.n_nodes
+        p, r = x[:, :n], x[:, n:n + 1]                                 # the input place, the reward its arrival paid
+        xy, node = p @ self.place_xy, p[:, :N]
+        c, L, previous, visited = self.parts(state)
+        arrival = node.sum(1, keepdim=True) * (1 - (p * previous).sum(1, keepdim=True)).clamp(0, 1)
+        filled = (c[:, 0].norm(dim=1, keepdim=True) > 0.5).float()
+        at_now = ((c[:, 0] - xy).norm(dim=1, keepdim=True) < 0.25).float()
+        if self.control == 'latch':
+            unknown = (L.sum(1, keepdim=True) < 0.5).float()
+            w = torch.relu(L[:, 1:] - L[:, :1]).clamp(max=1)
+        else:                                                          # S1 holding a goal opens ABC's route;
+            unknown = (c[:, 1].norm(dim=1, keepdim=True) < 0.5).float()    # a trace below 0.25 does not grow
+            w = (2 * c[:, 1].norm(dim=1, keepdim=True) - 0.5).clamp(0, 1)
+        fire = arrival * filled * at_now * unknown                     # t*: the goal in 'now' reached, period unknown
+        to_ab, to_abc = fire * r, fire * (1 - r)
+        s1 = w * c[:, 2] if self.route == 'skip' else c[:, 2]
+        new = torch.stack([w * c[:, 1] + (1 - w) * c[:, 2], s1, xy], dim=1)
+        jump = torch.stack([0 * c[:, 0], c[:, 0] if self.route == 'skip' else c[:, 1], c[:, 2]], dim=1)
+        r3, j3 = r[:, :, None], to_abc[:, :, None]
+        planes = (1 - j3) * ((1 - r3) * c + r3 * new) + j3 * jump
+        latch = (L + torch.cat([to_ab, to_abc], 1) * (1 - L)) if self.control == 'latch' else 0 * L
+        visited = r * node + (1 - r) * torch.maximum(visited, node)
+        return (planes.reshape(-1, 6) @ self.Q.T + latch.repeat_interleave(self.K, 1) @ self.R.T + p @ self.Pi.T
+                + visited @ self.V.T + 0.5 * state @ self.rest + x @ self.E)
+
+
+class RouteHead(nn.Module):
+    """The planted agent's move: a step along a shortest path to the node nearest to what 'now' (S0)
+    holds, or, when S0 is empty, to the nearest node not visited since the last reward"""
+
+    def __init__(self, cell, maze):
+        super().__init__()
+        self.cell = cell
+        self.register_buffer('dist', torch.tensor(maze['dist'], dtype=torch.float32))
+        self.register_buffer('next_place', torch.tensor(maze['next_place'], dtype=torch.long))
+
+    def forward(self, h):
+        cell, N = self.cell, self.cell.n_nodes
+        c, _, place, visited = cell.parts(h)
+        place = place.argmax(1)
+        goal = torch.cdist(c[:, 0], cell.place_xy[:N]).argmin(1)
+        far = self.dist[place][:, :N] + 1e3 * (visited > 0.5).float()
+        target = torch.where(c[:, 0].norm(dim=1) > 0.5, goal, far.argmin(1))
+        d = self.dist[self.next_place[place], target[:, None]]          # (b, 4): distance after each move
+        return -10.0 * (d - d.min(1, keepdim=True).values)
+
+
+class PlantedRouteAgent(nn.Module):
+    """PlantedRouteCell with RouteHead as its action head: an agent for run_episodes and paired_run"""
+
+    def __init__(self, maze, n_in, **kwargs):
+        super().__init__()
+        self.cell = PlantedRouteCell(maze, n_in, **kwargs)
+        self.heads = nn.ModuleDict({'action': RouteHead(self.cell, maze)})
+
+    def init_state(self, batch):
+        return self.cell.init_state(batch)
+
+    def step(self, x, state):
+        state = self.cell.step(x, state)
+        h = self.cell.hidden(state)
+        return {k: head(h) for k, head in self.heads.items()}, h, state

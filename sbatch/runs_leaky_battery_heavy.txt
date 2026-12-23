@@ -1,0 +1,14 @@
+run_periods trained_models/dagger_C4_leaky_Lnew_s2_bptt64 --event --tag v3
+run_periods trained_models/dagger_C4_leaky_Lnew_s2_bptt64 --structure --tag v2
+run_periods trained_models/dagger_C4_leaky_Lnew_s3_bptt64 --event --tag v3
+run_periods trained_models/dagger_C4_leaky_Lnew_s3_bptt64 --structure --tag v2
+run_periods trained_models/dagger_C4_leaky_L35_s2_bptt64 --event --tag v3
+run_periods trained_models/dagger_C4_leaky_L35_s2_bptt64 --structure --tag v2
+run_periods trained_models/dagger_C4_leaky_L35_s3_bptt64 --event --tag v3
+run_periods trained_models/dagger_C4_leaky_L35_s3_bptt64 --structure --tag v2
+run_periods trained_models/window_C4_leaky_Lnew_s2 --event --tag v3
+run_periods trained_models/window_C4_leaky_Lnew_s2 --structure --tag v2
+run_periods trained_models/window_C4_leaky_Lnew_s3 --event --tag v3
+run_periods trained_models/window_C4_leaky_Lnew_s3 --structure --tag v2
+run_periods trained_models/stateful_C4_leaky_Lnew_s3_bptt64 --event --tag v3
+run_periods trained_models/stateful_C4_leaky_Lnew_s3_bptt64 --structure --tag v2

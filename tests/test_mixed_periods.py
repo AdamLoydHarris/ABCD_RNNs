@@ -716,3 +716,206 @@ def test_structure_hook_clamps_an_lstm_state(maze8):
     hook = PR.StructureHook(env, 'clamp', units=cols, values=values, start=0)
     out = hook(torch.zeros(len(goals), 8)).numpy()
     assert np.allclose(out[:, 1], 0.3) and np.allclose(out[:, 5], -0.7) and np.allclose(np.delete(out, cols, 1), 0)
+
+
+# %% The planted router and the outcome that reads it (the control-unit gate, 2026-10-26)
+# Measured 2026-10-26 on route_recency acting on all held-out loops (240 AB, 242 ABC episodes): from the
+# third reward on, ABC goes back directly 0.05 intact and 0.87 with its 8 latch units swapped (AB
+# stalls 0.74); own-level and anti clamps 0.05; the latch axis set to the other period's level 0.87,
+# mirrored every step (StructureHook 'flip') 0.13, and two variance-matched axes set 0.21-0.24.
+from taskspace_rnns.agents import input_size
+from taskspace_rnns.analysis.synthetic import PlantedRouteAgent, ROUTES
+
+
+@pytest.fixture(scope='module')
+def routers(maze8):
+    """The planted router (synthetic.PlantedRouteAgent) acting on C4's held-out loops with 1/6 random
+    moves, 6 AB loops x 16 episodes and 22 ABC x 4, for each route; and its latch means from the third
+    reward on"""
+    task_set = make_task_set(maze8, (2, 3), 'new')
+    goals, periods, loop_id = make_held_out_episodes(task_set, maze8, 22, {2: 16, 3: 4}, np.random.default_rng(0))
+    out = {}
+    for route in ROUTES:
+        agent = PlantedRouteAgent(maze8, input_size(maze8), route=route)
+        rec = L.paired_run(agent, maze8, goals, periods, 320, record_hidden=True)
+        rec['loop_id'] = loop_id
+        mask = PR.known_mask(rec)
+        period = np.broadcast_to(rec['periods'][None], mask.shape)[mask]
+        h = rec['h'][mask].astype(float)
+        out[route] = agent, rec, {P: h[period == P].mean(0) for P in (2, 3)}
+    return out
+
+
+def parts(agent, rec):
+    planes, latch, _, _ = agent.cell.parts(torch.tensor(rec['h'].reshape(-1, 128), dtype=torch.float32))
+    return planes.numpy().reshape(rec['h'].shape[:2] + (3, 2)), latch.numpy().reshape(rec['h'].shape[:2] + (2,))
+
+
+@pytest.mark.parametrize('route', ROUTES)
+def test_router_latches_the_period_at_t_star(routers, route):
+    """The router is never told the period: its latch is written at t*, and holds it from reward 3 on"""
+    agent, rec, _ = routers[route]
+    _, latch = parts(agent, rec)
+    t_star, _ = F.disambiguation_steps(rec)
+    known = latch.sum(-1) > 0.5
+    first = np.where(known.any(0), known.argmax(0), -1)
+    found = t_star >= 0
+    assert found[rec['periods'] == 3].mean() > 0.6 and np.all(first[found] == t_star[found])
+    mask = PR.known_mask(rec)
+    period = np.broadcast_to(rec['periods'][None], mask.shape)
+    assert latch[mask & (period == 2)][:, 0].mean() > 0.99 and latch[mask & (period == 3)][:, 1].mean() > 0.95
+
+
+@pytest.mark.parametrize('route', ROUTES)
+def test_router_runs_abc_through_s1_and_ab_around_it_when_skipping(routers, route):
+    agent, rec, _ = routers[route]
+    planes, _ = parts(agent, rec)
+    s1 = np.linalg.norm(planes[..., 1, :], axis=-1)
+    mask = PR.known_mask(rec)
+    period = np.broadcast_to(rec['periods'][None], mask.shape)
+    assert (s1[mask & (period == 3)] > 0.5).mean() > 0.95
+    held = (s1[mask & (period == 2)] > 0.5).mean()
+    assert held < 0.05 if route == 'skip' else held > 0.95            # recency: AB fills every plane too
+
+
+@pytest.mark.parametrize('route', ROUTES)
+def test_rule_after_reads_the_swapped_latch_and_not_the_own_or_anti_clamps(routers, maze8, route):
+    agent, rec, mean = routers[route]
+    intact = PR.rule_after(rec, maze8, PR.third_reward_onset(rec))
+    assert intact[2][1] > 0.6 and intact[3][2] > 0.6 and intact[3][1] < 0.15   # AB back, ABC on, directly
+    u = np.arange(120, 128)                                             # the latch units (aligned)
+    own, other = np.stack([mean[2][u], mean[3][u]]), np.stack([mean[3][u], mean[2][u]])
+    for values, swapped in ((other, True), (own, False), (2 * own - other, False)):
+        rerun = L.paired_run(agent, maze8, rec['goals'], rec['periods'], 320,
+                             readout_hook=lambda env, values=values: PR.StructureHook(env, 'clamp', units=u, values=values))
+        res = PR.rule_after(rerun, maze8, PR.third_reward_onset(rerun))
+        if swapped:                         # ABC goes back directly: AB's rule; AB no longer goes straight on:
+            assert res[3][1] > 0.7          # it stalls at the goal just reached (recency), or, with S1 empty, searches
+            assert res[2][1] < (0.2 if route == 'recency' else 0.5)     # (skip: 0.31-0.35 against 0.82 intact)
+        else:
+            assert abs(res[3][1] - intact[3][1]) < 0.1 and abs(res[2][1] - intact[2][1]) < 0.1
+
+
+def test_axis_hook_sets_a_latched_period_where_a_mirror_undoes_itself(routers, maze8):
+    """Setting the latch axis to the other period's level swaps the rule; mirroring it every step does
+    not, since the next step mirrors the kept value back"""
+    agent, rec, mean = routers['recency']
+    R = agent.cell.R.numpy()
+    v = R[:, 4:].sum(1) - R[:, :4].sum(1)
+    v /= np.linalg.norm(v)
+    proj = {P: mean[P] @ v for P in (2, 3)}
+    res = {}
+    for name, factory in (('set', lambda env: PR.AxisHook(env, v, [proj[3], proj[2]])),
+                          ('flip', lambda env: PR.StructureHook(env, 'flip', axis=v, origin=(proj[2] + proj[3]) / 2))):
+        rerun = L.paired_run(agent, maze8, rec['goals'], rec['periods'], 320, readout_hook=factory)
+        res[name] = PR.rule_after(rerun, maze8, PR.third_reward_onset(rerun))
+    assert res['set'][3][1] > 0.7 and res['flip'][3][1] < 0.4
+
+
+
+def test_matched_axes_from_the_covariance_are_the_same_axes(behaviour, nets):
+    """cov=True takes the draws' variances from the covariance: the same axes, without the large projections"""
+    test = nets['shared']['test']
+    u = np.random.default_rng(3).standard_normal(test['h'].shape[-1])
+    u /= np.linalg.norm(u)
+    old = PR.matched_axes(test, u, 5, np.random.default_rng(0), n_draws=2000)
+    new = PR.matched_axes(test, u, 5, np.random.default_rng(0), n_draws=2000, cov=True)
+    assert np.allclose(old, new)
+
+
+def test_axis_states_set_the_projection_where_active_and_drive_elsewhere(behaviour, nets):
+    records, maze, X = behaviour
+    cell, test = nets['shared']['cell'], nets['shared']['test']
+    axis = np.random.default_rng(4).standard_normal(cell.n_hidden)
+    active = np.zeros(X['test'].shape[:2], bool)
+    active[100:] = True
+    values = np.array([-0.7, 1.3])
+    h = PR.axis_states(cell, X['test'], axis, values, active, test['periods'])
+    proj = h @ (axis / np.linalg.norm(axis))
+    target = values[(test['periods'] == test['periods'].max()).astype(int)]
+    assert np.allclose(proj[100:], target[None, :], atol=1e-5)
+    free = PR.clamped_states(cell, X['test'], [], [], np.zeros_like(active), None)
+    assert np.allclose(h[:100], free[:100], atol=1e-5)
+
+
+def test_prediction_after_reads_back_and_on(behaviour):
+    """A head that names the current target predicts 'on' after every reward; one that names the goal
+    before the one just reached predicts 'back' (in AB the same goal)"""
+    records, maze, _ = behaviour
+    test = records['test']
+    W, b = np.eye(maze['n_nodes']), np.zeros(maze['n_nodes'])
+    one_hot = lambda goal: np.eye(maze['n_nodes'])[np.clip(goal, 0, None)]
+    on = one_hot(F.goal_ahead(test, 0))
+    back = one_hot(np.where(test['periods'][None, :] == 2, F.goal_ahead(test, 0), F.goal_ahead(test, 1)))
+    onset = PR.third_reward_onset(test)
+    for h, column in ((on, 1), (back, 0)):
+        res = PR.prediction_after(test, h, W, b, onset)
+        assert res[2][0] == 1 and res[2][1] == 1                      # AB: back is on
+        assert res[3][column] == 1 and res[3][1 - column] == 0 and res[3][2] > 20
+
+
+@pytest.fixture(scope='module')
+def router_pair(maze8, routers):
+    """The aligned recency router's training-loop recording (level new: 22 AB loops x 6 episodes, 90 ABC x
+    2) beside its held-out one (routers), and its frames"""
+    agent, test, _ = routers['recency']
+    task_set = make_task_set(maze8, (2, 3), 'new')
+    goals, periods, loop_id = make_held_out_episodes(task_set, maze8, 151, {2: 6, 3: 2}, np.random.default_rng(1), 'train')
+    train = L.paired_run(agent, maze8, goals, periods, 320, record_hidden=True, seed=1)
+    train['loop_id'] = loop_id
+    return agent, train, test, PR.frames(train, maze8)
+
+
+def test_goal_gain_is_none_in_the_latch_and_large_in_the_planes(router_pair, maze8):
+    agent, train, test, _ = router_pair
+    gain = PR.goal_gain(train, test, maze8)
+    assert gain[120:].max() < 0.01 and np.median(gain[:120]) > 0.1
+
+
+def test_residual_period_reads_the_latch_outside_the_planes(router_pair, maze8):
+    agent, train, test, frames = router_pair
+    span = PR.plane_span([f['V'] for f in frames.values()])
+    res = PR.residual_period(train, test, maze8, span)
+    assert res['outside'][0] > 0.95 and res['whole'][0] > 0.95 and res['inside'][0] < 0.85
+
+
+def test_axis_course_steps_at_t_star(router_pair):
+    """The latch axis sits between the periods until t*, then at its period's level"""
+    agent, train, test, _ = router_pair
+    mask = PR.known_mask(train)
+    period = np.broadcast_to(train['periods'][None, :], mask.shape)[mask]
+    means = PR.cell_means(train, mask, max(C.input_cells(r).max() for r in (train, test)) + 1)
+    resid = PR.residual_activity(train, mask, means)
+    u = resid[period == 3].mean(0) - resid[period == 2].mean(0)
+    u /= np.linalg.norm(u)
+    levels = np.array([(resid[period == P] @ u).mean() for P in (2, 3)])
+    offsets = np.array([-1, 1, 10])
+    course = PR.axis_course(test, means, u, levels, offsets)
+    assert 0.3 < course[3][0][0] < 0.7 and course[3][0][1] > 0.9 and course[3][0][2] > 0.9 and course[2][0][1] < 0.1
+
+
+def test_edited_flows_switch_the_route_with_the_period_axis(router_pair, maze8):
+    """At ABC's reward steps 'now' takes 'next'; with the latch axis set to AB's level it takes next+1"""
+    agent, train, test, frames = router_pair
+    cell, V = agent.cell, frames[3]['V']
+    M, Pj = PR.maze_maps(V, frames[3]['vectors'], maze8), PR.projector(V)
+    X = C.network_inputs(test, maze8)
+    t, e = C.sample_steps(C.step_kinds(test)['reward'] & PR.known_mask(test) & (test['periods'] == 3)[None, :], 200)
+    x, h_prev, _ = PR.step_samples(test, X, t, e, cell)
+    R = cell.R.numpy()
+    v = R[:, 4:].sum(1) - R[:, :4].sum(1)
+    v /= np.linalg.norm(v)
+    ab = (train['h'][PR.known_mask(train) & (train['periods'] == 2)[None, :]].astype(float) @ v).mean()
+    flows = PR.edited_flows(cell, x, h_prev, Pj, V, M, {'ab': lambda h: h + (ab - h @ v)[:, None] * v[None, :]})
+    names = list(PR.CONTROL_FLOWS)
+    now_next, now_next1 = names.index('now<-next'), names.index('now<-next+1')
+    assert flows['recorded'][now_next] > 0.9 and flows['recorded'][now_next1] < 0.1
+    assert flows['ab'][now_next] < 0.1 and flows['ab'][now_next1] > 0.5
+
+
+def test_chain_decoding_reads_ab_by_recency_in_abc(router_pair, maze8):
+    """In the recency router ABC's next+1 decoder reads AB's goal just reached, its now decoder AB's now"""
+    agent, train, test, _ = router_pair
+    chain = PR.chain_decoding(train, test, maze8['n_nodes'])[3, 2]
+    assert chain.shape == (3, 3, 3, 3)
+    assert np.nanmin(chain[1, :, 2, 1]) > 0.9 and np.nanmin(chain[1, :, 0, 0]) > 0.9

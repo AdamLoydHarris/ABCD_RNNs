@@ -941,17 +941,20 @@ def axis_origin(record, maze, u, after=(1, 2, 3)):
     return float(np.mean(means))
 
 
-def matched_axes(record, u, n, rng, n_pcs=20, factor=1.2, n_draws=10000):
+def matched_axes(record, u, n, rng, n_pcs=20, factor=1.2, n_draws=10000, cov=False):
     """n random unit axes within the top n_pcs principal axes of the activity after the first lap,
     each carrying the activity variance of the unit axis u within a factor (else the n closest of
-    n_draws): the control for removing u"""
+    n_draws): the control for removing u. cov=True takes the draws' variances from the activity's
+    covariance, the same numbers without the (samples x n_draws) projections, about 20 GB at 10,000
+    draws (2026-10-27)"""
     h = record['h'][sample_mask(record)].astype(float)
     h = h - h.mean(0)
     pcs = np.linalg.svd(h[rng.permutation(len(h))[:20000]], full_matrices=False)[2][:n_pcs]
     target = np.var(h @ u)
     axes = rng.standard_normal((n_draws, n_pcs)) @ pcs
     axes /= np.linalg.norm(axes, axis=1, keepdims=True)
-    miss = np.abs(np.log(np.var(h @ axes.T, axis=0) / target))
+    var = np.einsum('ij,jk,ik->i', axes, h.T @ h / len(h), axes) if cov else np.var(h @ axes.T, axis=0)
+    miss = np.abs(np.log(var / target))
     ok = np.flatnonzero(miss < np.log(factor))
     return axes[ok[:n]] if len(ok) >= n else axes[np.argsort(miss)[:n]]
 
@@ -1335,6 +1338,32 @@ class StructureHook:
         return torch.as_tensor(h, dtype=state.dtype)
 
 
+class AxisHook:
+    """
+    A readout hook like StructureHook('flip'), but setting the state's projection on an axis to a value
+    per period (values (2,): the shorter period's, then the longer's) at every step from the start-th
+    reward. Setting is idempotent. A mirror applied every step undoes itself on a code the cell keeps:
+    the next step mirrors the kept value back, so it cannot swap a latched period (the planted router,
+    2026-10-26). For a state that is the activity (GRU, leaky).
+    """
+
+    def __init__(self, env, axis, values, start=3):
+        self.env, self.start = env, start
+        self.axis = np.asarray(axis, dtype=float) / np.linalg.norm(axis)
+        self.values = np.asarray(values, dtype=float)
+        self.count = np.zeros(env.n_envs, dtype=int)
+
+    def __call__(self, state):
+        active = self.count >= self.start
+        self.count += L.arriving(self.env)
+        if not active.any():
+            return state
+        h, rows = state.numpy().astype(float), np.flatnonzero(active)
+        period = (self.env.periods[rows] == self.env.periods.max()).astype(int)
+        h[rows] += (self.values[period] - h[rows] @ self.axis)[:, None] * self.axis[None, :]
+        return torch.as_tensor(h, dtype=state.dtype)
+
+
 def rule_rates(record, maze, start=3):
     """
     AB's rule against ABC's after each reward at B from the start-th reward on, by period: P(the
@@ -1365,6 +1394,61 @@ def rule_rates(record, maze, start=3):
                         first.append(seen == goals[0]), steps.append(s - t - 1)
                         break
         out[P] = np.array([np.mean(first) if first else np.nan, np.mean(steps) if steps else np.nan, len(first)])
+    return out
+
+
+def reward_inputs(record):
+    """(n rewards, E): the input-aligned step that carries each reward (a reward at step t is seen in
+    the input at t + 1), -1 past an episode's last"""
+    reward = record['reward'] > 0
+    n = reward.sum(0)
+    out = np.full((max(n.max(), 1), reward.shape[1]), -1)
+    for e in range(reward.shape[1]):
+        out[:n[e], e] = np.flatnonzero(reward[:, e]) + 1
+    return out
+
+
+def third_reward_onset(record):
+    """(E,): the input step carrying each episode's third reward, where StructureHook starts; -1 if none"""
+    inputs = reward_inputs(record)
+    return inputs[2] if len(inputs) > 2 else np.full(record['reward'].shape[1], -1)
+
+
+def rule_after(record, maze, onset, horizon=40):
+    """
+    The rule followed after the first reward whose route a manipulation could set: per episode, the
+    first reward whose input step comes after onset (E,), input-aligned (-1: none). With X the goal
+    just reached, Y the goal before it ('back') and Z the next in the loop ('on'): which other goal of
+    the loop is reached first within horizon steps, and whether directly (in dist[X, goal] steps).
+    AB's rule goes back (in AB, back = on); ABC's goes on. A router held in the other period goes back
+    directly in ABC, or stalls in AB; disruption cannot make direct returns. rule_rates misses a
+    router: in ABC its switch shows after A, and it then stalls (no more rewards at B). Left out: ABC
+    rewards after which one rule's shortest path passes the other's goal.
+    Returns {P: [P(back), P(back, directly), P(on, directly), P(none within horizon), mean steps, n]}.
+    """
+    inputs, dist, out = reward_inputs(record), maze['dist'], {}
+    arrive, here = F.arrival_steps(record, maze['n_nodes']), F.input_place(record)
+    n_steps = record['reward'].shape[0]
+    for P in periods_of(record):
+        rows = []
+        for e in np.flatnonzero((record['periods'] == P) & (onset >= 0)):
+            k = np.flatnonzero(inputs[:, e] > onset[e])
+            if len(k) == 0 or k[0] < 1 or inputs[k[0], e] >= n_steps:
+                continue
+            t, goals = inputs[k[0], e], record['goals'][e, :P]
+            X, Y = here[t, e], here[inputs[k[0] - 1, e], e]
+            Z = goals[(list(goals).index(X) + 1) % P]
+            if P > 2 and (dist[X, Y] + dist[Y, Z] == dist[X, Z] or dist[X, Z] + dist[Z, Y] == dist[X, Y]):
+                continue
+            first, steps = None, np.nan
+            for s in range(t + 1, min(t + 1 + horizon, n_steps)):
+                if arrive[s, e] and here[s, e] in goals and here[s, e] != X:
+                    first, steps = here[s, e], s - t
+                    break
+            rows.append((first == Y, first == Y and steps == dist[X, Y], first == Z and steps == dist[X, Z],
+                         first is None, steps))
+        rows = np.array(rows, dtype=float).reshape(-1, 5)
+        out[P] = np.array([*rows[:, :4].mean(0), np.nanmean(rows[:, 4]) if len(rows) else np.nan, len(rows)])
     return out
 
 
@@ -1424,3 +1508,177 @@ def watching_accuracy(record, h, W, b, window=None):
     correct = (h @ W.T + b).argmax(-1) == F.goal_ahead(record, 0)
     return {P: (float(correct[when & (record['periods'] == P)[None, :]].mean()), int((when & (record['periods'] == P)[None, :]).sum()))
             for P in periods_of(record)}
+
+
+def axis_states(cell, X, axis, values, active, periods, window=None):
+    """
+    (T, E, N) activity of a passive observer driven from zeros with inputs X (T, E, n_in), its state's
+    projection on an axis set after every active step (T, E) to its episode's value (values (2,): the
+    shorter period's, then the longer's; periods (E,)): AxisHook offline. With window (her window
+    observer), inside each window ending at a step, as clamped_states.
+    """
+    cell.eval()
+    axis = np.asarray(axis, dtype=float)
+    axis = torch.as_tensor((axis / np.linalg.norm(axis)).astype(np.float32))
+    periods = np.asarray(periods)
+    target = torch.as_tensor(np.asarray(values, dtype=np.float32)[(periods == periods.max()).astype(int)])
+    X = torch.as_tensor(np.asarray(X, dtype=np.float32))
+    active = torch.as_tensor(np.asarray(active, dtype=np.float32))
+
+    def step(x, state, on):
+        state = cell.step(x, state)
+        return state + (on * (target - state @ axis))[:, None] * axis[None, :]
+    H = []
+    with torch.no_grad():
+        if window is None:
+            state = cell.init_state(X.shape[1])
+            for t in range(len(X)):
+                state = step(X[t], state, active[t])
+                H.append(cell.hidden(state).numpy())
+        else:
+            for t in range(len(X)):
+                state = cell.init_state(X.shape[1])
+                for s in range(max(0, t - window + 1), t + 1):
+                    state = step(X[s], state, active[s])
+                H.append(cell.hidden(state).numpy())
+    return np.array(H)
+
+
+def prediction_after(record, h, W, b, onset):
+    """
+    A passive observer's rule after the first reward whose input step comes after onset (E,), as
+    rule_after's: its next-reward head's choice at that step, the goal before the one just reached
+    ('back', AB's rule) or the next in the loop ('on', ABC's; in AB the same goal). {P: [P(back), P(on), n]}
+    """
+    inputs, here = reward_inputs(record), F.input_place(record)
+    choice = (h @ W.T + b).argmax(-1)
+    n_steps, out = record['reward'].shape[0], {}
+    for P in periods_of(record):
+        rows = []
+        for e in np.flatnonzero((record['periods'] == P) & (onset >= 0)):
+            k = np.flatnonzero(inputs[:, e] > onset[e])
+            if len(k) == 0 or k[0] < 1 or inputs[k[0], e] >= n_steps:
+                continue
+            t, goals = inputs[k[0], e], record['goals'][e, :P]
+            X, Y = here[t, e], here[inputs[k[0] - 1, e], e]
+            Z = goals[(list(goals).index(X) + 1) % P]
+            rows.append((choice[t, e] == Y, choice[t, e] == Z))
+        rows = np.array(rows, dtype=float).reshape(-1, 2)
+        out[P] = np.array([*rows.mean(0), len(rows)])
+    return out
+
+
+# ── control units after full information (2026-10-27; methods 11) ─────────────
+CONTROL_FLOWS = {**FLOWS, 'now<-next+1': (0, 2)}        # AB's route in the planted router: 'now' from next+1
+
+
+def goal_gain(train, test, maze):
+    """
+    Per unit (N,), the held-out R^2 that the goals ahead add to the period and the third of the leg: the
+    task-structure GLM's 'goals' design against its 'poster' design, both with the period's column,
+    fitted on the training loops' steps from the third reward on. A control unit holds the period alone
+    and gains about nothing; a unit of a rank's plane carries goal identity and gains.
+    """
+    records, a, r2 = {'train': train, 'test': test}, periods_of(test)[0], {}
+    for design in STRUCTURE_DESIGNS:
+        d = structure_design(train, test, maze, design)
+        stats = {s: loop_statistics(d['Z'][s], d['H'][s], d['groups'][s]) for s in records}
+        on = {}
+        for s in records:
+            longer = np.array([records[s]['periods'][records[s]['loop_id'] == g][0] for g in stats[s][0]]) > a
+            on[s] = np.ones((len(longer), d['const'] + 1), dtype=bool)
+            on[s][:, d['const']] = longer
+        r2[design] = split_r2(stats['train'], stats['test'], np.arange(d['const'] + 1), on['train'], on['test'], d['const'])
+    return r2['goals'] - r2['poster']
+
+
+def chain_decoding(train, test, n_nodes, start=3, bins=STRUCTURE_BINS, max_samples=20000, seed=0):
+    """
+    The chain of subspaces, lap by lap and through the leg: rank_decoders (each period's goal j ahead,
+    trained on its training loops) read every held-out step from the start-th reward on, by bin of legs
+    and third of the leg, activity centred within each period. Returns {(Pt, Pe): (bins, 3, Pt, Pe + 1)}:
+    P(decoder j reads Pe's goal k ahead) and the non-goal rate per other node (confusion). AB's goal just
+    reached is its goal 1 ahead, ABC's its goal 2 ahead.
+    """
+    decoders, out = rank_decoders(train, max_samples, seed), {}
+    for Pe, rec in by_period(test).items():
+        mask = known_mask(rec, start)
+        leg, phase, _ = F.leg_and_phase(rec)
+        third = np.minimum((3 * phase).astype(int), 2)
+        H = rec['h'].astype(float) - rec['h'][mask].astype(float).mean(0)
+        labels = np.stack([F.goal_ahead(rec, k) for k in range(Pe)], axis=-1)
+        for Pt in periods_of(train):
+            table = np.full((len(bins), 3, Pt, Pe + 1), np.nan)
+            for i, (lo, hi) in enumerate(bins):
+                for q in range(3):
+                    m = mask & (leg >= lo) & (leg < (hi or np.inf)) & (third == q)
+                    if m.sum() < 20:
+                        continue
+                    pred = np.stack([decoders[Pt, j][0].predict((H[m] - decoders[Pt, j][1]) / decoders[Pt, j][2])
+                                     for j in range(Pt)], axis=1)
+                    table[i, q] = confusion(pred, labels[m], n_nodes)
+            out[Pt, Pe] = table
+    return out
+
+
+def residual_period(train, test, maze, span, bins=STRUCTURE_BINS, max_samples=20000, seed=0):
+    """
+    The period decoded once the inputs and the contents are out: activity from the third reward on minus
+    the 'goals' design fitted without the period (input-combination means, the goals ahead with each
+    period its own centred blocks, the third of the leg), whole and its parts inside and outside the
+    planes' span (d, N). A logistic decoder trained on the training loops, tested on the held-out loops;
+    balanced accuracy overall and by bin of legs. A rank only ABC holds leaves its mean code in this
+    residual (methods 11), so this says whether a lasting period code exists, not what holds it.
+    Returns {part: (1 + bins,)}.
+    """
+    d = structure_design(train, test, maze, 'goals')
+    base = np.arange(d['const'])
+    stats = loop_statistics(d['Z']['train'], d['H']['train'], d['groups']['train'])
+    beta, c0 = split_fit(stats, base, np.ones((len(stats[0]), d['const']), dtype=bool), d['const'])
+    resid = {s: d['H'][s] - d['Z'][s][:, base] @ beta - c0 for s in ('train', 'test')}
+    longer = {s: (np.broadcast_to(r['periods'][None, :], d['masks'][s].shape)[d['masks'][s]] > periods_of(test)[0])
+              for s, r in (('train', train), ('test', test))}
+    inside = span.T @ span
+    parts = {'whole': np.eye(len(inside)), 'inside': inside, 'outside': np.eye(len(inside)) - inside}
+    rng, out = np.random.default_rng(seed), {}
+    pick = rng.permutation(len(resid['train']))[:max_samples]
+    for name, Pm in parts.items():
+        Xtr, Xte = resid['train'][pick] @ Pm, resid['test'] @ Pm
+        mu, sd = Xtr.mean(0), Xtr.std(0) + 1e-8
+        pred = LogisticRegression(C=1.0, tol=1e-3, max_iter=500).fit((Xtr - mu) / sd, longer['train'][pick]).predict((Xte - mu) / sd)
+        balanced = lambda m: np.mean([np.mean(pred[m & (longer['test'] == v)] == v) for v in (False, True)])
+        legs = d['legs']['test']
+        out[name] = np.array([balanced(np.ones(len(pred), dtype=bool))] +
+                             [balanced((legs >= lo) & (legs < (hi or np.inf))) for lo, hi in bins])
+    return out
+
+
+def axis_course(record, means, axis, levels, offsets=np.arange(-10, 61)):
+    """
+    The state's position on an axis around t* (features.disambiguation_steps), each step's input-
+    combination mean (means, from the training loops) removed, on a scale where levels (2,) are 0 and 1:
+    AB's and ABC's mean from the third reward on. Returns {P: (offsets,) mean, n per offset}.
+    """
+    t_star, _ = F.disambiguation_steps(record)
+    cells = C.input_cells(record)
+    T, out = record['reward'].shape[0], {}
+    for P in periods_of(record):
+        rows = [[] for _ in offsets]
+        for e in np.flatnonzero((record['periods'] == P) & (t_star >= 0)):
+            for i, o in enumerate(offsets):
+                t = t_star[e] + o
+                if 0 <= t < T:
+                    rows[i].append((record['h'][t, e].astype(float) - means[cells[t, e]]) @ axis)
+        mean = np.array([np.mean(r) if r else np.nan for r in rows])
+        out[P] = np.stack([(mean - levels[0]) / (levels[1] - levels[0]), [len(r) for r in rows]])
+    return out
+
+
+def edited_flows(cell, x, h_prev, Pj, V, M, edits, flows=CONTROL_FLOWS):
+    """Each flow's mean gain (flow_gain) at the given steps from the recorded previous states and from
+    them edited by each of edits {name: f(h_prev) -> h_prev}. Returns {name: (len(flows),)}, 'recorded' too"""
+    out = {}
+    for name, edit in {'recorded': lambda h: h, **edits}.items():
+        h = edit(np.asarray(h_prev, dtype=np.float32)).astype(np.float32)
+        out[name] = np.array([flow_gain(cell, x, h, Pj, V, M, *flows[f])[0].mean() for f in flows])
+    return out
